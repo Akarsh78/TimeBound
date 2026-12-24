@@ -1,0 +1,163 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['CUSTOMER', 'DRIVER'] &&
+        (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 120)) &&
+        (!('kycDone' in data) || data.kycDone is bool) &&
+        (!('walletBalance' in data) || (data.walletBalance is number && data.walletBalance >= 0 && data.walletBalance <= 10000000)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCloudTrip(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.bookingRef is string && data.bookingRef.size() >= 3 && data.bookingRef.size() <= 40 &&
+        data.originCity is string && data.originCity.size() >= 1 && data.originCity.size() <= 80 &&
+        data.destCity is string && data.destCity.size() >= 1 && data.destCity.size() <= 80 &&
+        data.vehicleTypeName is string && data.vehicleTypeName.size() >= 1 && data.vehicleTypeName.size() <= 80 &&
+        data.goodsName is string && data.goodsName.size() >= 1 && data.goodsName.size() <= 120 &&
+        data.loadType in ['Full Truck', 'Part Load'] &&
+        data.distanceKm is int && data.distanceKm >= 1 && data.distanceKm <= 10000 &&
+        data.estimatedFare is number && data.estimatedFare >= 0 && data.estimatedFare <= 5000000 &&
+        data.status in ['Confirmed', 'In Transit', 'Delivered', 'Cancelled'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.sender in ['user', 'model'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 20000 &&
+        data.modelName is string && data.modelName.size() >= 1 && data.modelName.size() <= 80 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDocAnalysis(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+        data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 120 &&
+        (!('question' in data) || (data.question is string && data.question.size() <= 1000)) &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 20000 &&
+        (!('extractedData' in data) || (data.extractedData is string && data.extractedData.size() <= 20000)) &&
+        data.modelName is string && data.modelName.size() >= 1 && data.modelName.size() <= 80 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDecisionCheck(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.cargoDescription is string && data.cargoDescription.size() >= 2 && data.cargoDescription.size() <= 1000 &&
+        (!('originCity' in data) || (data.originCity is string && data.originCity.size() <= 80)) &&
+        (!('destCity' in data) || (data.destCity is string && data.destCity.size() <= 80)) &&
+        data.allowed is bool &&
+        data.decision in ['APPROVED', 'RESTRICTED', 'REVIEW_REQUIRED'] &&
+        data.riskScore is int && data.riskScore >= 0 && data.riskScore <= 100 &&
+        data.recommendedVehicle is string && data.recommendedVehicle.size() >= 1 && data.recommendedVehicle.size() <= 120 &&
+        data.reasoning is string && data.reasoning.size() >= 1 && data.reasoning.size() <= 5000 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    // --- Collection Match Blocks ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId) && isOwner(userId) &&
+        incoming().keys().hasAll(['userId', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'role', 'companyName', 'kycDone', 'walletBalance', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming(), userId) &&
+        (!('kycDone' in incoming()) || incoming().kycDone == false) &&
+        (!('walletBalance' in incoming()) || (incoming().walletBalance >= 0 && incoming().walletBalance <= 4250));
+
+      allow update: if isValidId(userId) && isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().role == existing().role &&
+        (!('kycDone' in incoming()) || incoming().kycDone == existing().kycDone) &&
+        (!('walletBalance' in incoming()) || incoming().walletBalance == existing().walletBalance) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'companyName', 'updatedAt']);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /trips/{tripId} {
+        allow get: if isValidId(userId) && isValidId(tripId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isValidId(userId) && isValidId(tripId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'bookingRef', 'originCity', 'destCity', 'vehicleTypeName', 'goodsName', 'loadType', 'distanceKm', 'estimatedFare', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'bookingRef', 'originCity', 'destCity', 'vehicleTypeName', 'goodsName', 'loadType', 'distanceKm', 'estimatedFare', 'status', 'createdAt', 'updatedAt']) &&
+          isValidCloudTrip(incoming(), userId) &&
+          incoming().status == 'Confirmed';
+
+        allow update: if isValidId(userId) && isValidId(tripId) && isOwner(userId) &&
+          isValidCloudTrip(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+          existing().status == 'Confirmed' &&
+          incoming().status == 'Cancelled';
+
+        allow delete: if isValidId(userId) && isValidId(tripId) && isOwner(userId);
+      }
+
+      match /chat_messages/{messageId} {
+        allow get: if isValidId(userId) && isValidId(messageId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isValidId(userId) && isValidId(messageId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'sender', 'text', 'modelName', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'sender', 'text', 'modelName', 'createdAt']) &&
+          isValidChatMessage(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(messageId) && isOwner(userId);
+      }
+
+      match /doc_analyses/{analysisId} {
+        allow get: if isValidId(userId) && isValidId(analysisId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isValidId(userId) && isValidId(analysisId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'fileName', 'mimeType', 'summary', 'modelName', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'fileName', 'mimeType', 'question', 'summary', 'extractedData', 'modelName', 'createdAt']) &&
+          isValidDocAnalysis(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(analysisId) && isOwner(userId);
+      }
+
+      match /decision_checks/{checkId} {
+        allow get: if isValidId(userId) && isValidId(checkId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isValidId(userId) && isValidId(checkId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'cargoDescription', 'allowed', 'decision', 'riskScore', 'recommendedVehicle', 'reasoning', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'cargoDescription', 'originCity', 'destCity', 'allowed', 'decision', 'riskScore', 'recommendedVehicle', 'reasoning', 'createdAt']) &&
+          isValidDecisionCheck(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(checkId) && isOwner(userId);
+      }
+    }
+  }
+}

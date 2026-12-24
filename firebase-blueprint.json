@@ -1,0 +1,109 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Cloud profile synced for an authenticated TIMEBOUND Google Sign-In user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID owning this profile." },
+        "displayName": { "type": "string", "description": "Display name." },
+        "role": { "type": "string", "enum": ["CUSTOMER", "DRIVER", "SUPER_ADMIN"] },
+        "companyName": { "type": "string", "description": "Optional business name." },
+        "kycDone": { "type": "boolean", "description": "Business KYC completion flag." },
+        "walletBalance": { "type": "number", "description": "Wallet balance in INR." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "CloudTrip": {
+      "title": "CloudTrip",
+      "description": "Customer freight booking synced to Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "bookingRef": { "type": "string" },
+        "originCity": { "type": "string" },
+        "destCity": { "type": "string" },
+        "vehicleTypeName": { "type": "string" },
+        "goodsName": { "type": "string" },
+        "loadType": { "type": "string", "enum": ["Full Truck", "Part Load"] },
+        "distanceKm": { "type": "integer" },
+        "estimatedFare": { "type": "number" },
+        "status": { "type": "string", "enum": ["Confirmed", "In Transit", "Delivered", "Cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "bookingRef", "originCity", "destCity", "vehicleTypeName", "goodsName", "loadType", "distanceKm", "estimatedFare", "status", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Multi-turn Gemini logistics assistant message.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sender": { "type": "string", "enum": ["user", "model"] },
+        "text": { "type": "string" },
+        "modelName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sender", "text", "modelName", "createdAt"]
+    },
+    "DocAnalysis": {
+      "title": "DocAnalysis",
+      "description": "Gemini multimodal PDF/image document analysis record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "question": { "type": "string" },
+        "summary": { "type": "string" },
+        "extractedData": { "type": "string" },
+        "modelName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fileName", "mimeType", "summary", "modelName", "createdAt"]
+    },
+    "DecisionCheck": {
+      "title": "DecisionCheck",
+      "description": "Structured Gemini freight compliance and vehicle recommendation check.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "cargoDescription": { "type": "string" },
+        "originCity": { "type": "string" },
+        "destCity": { "type": "string" },
+        "allowed": { "type": "boolean" },
+        "decision": { "type": "string", "enum": ["APPROVED", "RESTRICTED", "REVIEW_REQUIRED"] },
+        "riskScore": { "type": "integer" },
+        "recommendedVehicle": { "type": "string" },
+        "reasoning": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "cargoDescription", "allowed", "decision", "riskScore", "recommendedVehicle", "reasoning", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user cloud profile."
+    },
+    "/users/{userId}/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/CloudTrip" },
+      "description": "User's freight bookings synced to cloud."
+    },
+    "/users/{userId}/chat_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "User's multi-turn Gemini logistics chat thread."
+    },
+    "/users/{userId}/doc_analyses/{analysisId}": {
+      "schema": { "$ref": "#/entities/DocAnalysis" },
+      "description": "User's Gemini document & PDF analyses."
+    },
+    "/users/{userId}/decision_checks/{checkId}": {
+      "schema": { "$ref": "#/entities/DecisionCheck" },
+      "description": "User's structured freight compliance & vehicle decision checks."
+    }
+  }
+}

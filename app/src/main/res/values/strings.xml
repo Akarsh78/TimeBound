@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">TIME BOUND</string>
+    <string name="tagline">Delivering in record time</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_my_trips">My Trips</string>
+    <string name="nav_payment">Payment</string>
+    <string name="nav_help">Help</string>
+    <string name="full_truck">Full Truck</string>
+    <string name="part_load">Part Load</string>
+    <string name="loading_location">Loading Location</string>
+    <string name="book_any_truck">Book Any Truck</string>
+    <string name="search_prices_title">Search prices\nfor any route</string>
+    <string name="search_prices_subtitle">Prices available across\n19,000+ PIN codes</string>
+    <string name="search_price_city_hint">Search price for any city</string>
+    <string name="driver_submission_success">Your registration has been submitted successfully. Our team will verify your documents and update your application status.</string>
+    <string name="status_pending_msg">Your application is waiting for verification.</string>
+    <string name="status_under_review_msg">Our team is currently reviewing your documents.</string>
+    <string name="status_approved_msg">Congratulations! Your driver registration has been approved.</string>
+    <string name="dev_otp_notice">Development Mode: Use default OTP 1234 for verification. No SMS is sent.</string>
+    <string name="kyc_incomplete_alert">Your KYC is incomplete</string>
+</resources>

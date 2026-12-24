@@ -1,0 +1,396 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import com.example.data.model.AddressEntity
+import com.example.data.model.ApplicationStatus
+import com.example.data.model.ApplicationStatusHistoryEntity
+import com.example.data.model.AuditLogEntity
+import com.example.data.model.CityEntity
+import com.example.data.model.DocumentType
+import com.example.data.model.DriverApplicationEntity
+import com.example.data.model.DriverDetailsEntity
+import com.example.data.model.GoodsTypeEntity
+import com.example.data.model.IdentityDocumentEntity
+import com.example.data.model.NotificationEntity
+import com.example.data.model.OwnerDetailsEntity
+import com.example.data.model.TripEntity
+import com.example.data.model.UserEntity
+import com.example.data.model.UserRole
+import com.example.data.model.VehicleEntity
+import com.example.data.model.VehicleTypeEntity
+import com.example.data.security.SecurityUtils
+
+@Database(
+    entities = [
+        UserEntity::class,
+        CityEntity::class,
+        VehicleTypeEntity::class,
+        GoodsTypeEntity::class,
+        OwnerDetailsEntity::class,
+        VehicleEntity::class,
+        DriverDetailsEntity::class,
+        DriverApplicationEntity::class,
+        IdentityDocumentEntity::class,
+        ApplicationStatusHistoryEntity::class,
+        NotificationEntity::class,
+        AuditLogEntity::class,
+        TripEntity::class,
+        AddressEntity::class
+    ],
+    version = 2,
+    exportSchema = false
+)
+abstract class TimeboundDatabase : RoomDatabase() {
+    abstract fun dao(): TimeboundDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: TimeboundDatabase? = null
+
+        fun getInstance(context: Context): TimeboundDatabase {
+            return INSTANCE ?: synchronized(this) {
+                val instance = Room.databaseBuilder(
+                    context.applicationContext,
+                    TimeboundDatabase::class.java,
+                    "timebound_logistics.db"
+                )
+                    .fallbackToDestructiveMigration(true)
+                    .build()
+                INSTANCE = instance
+                instance
+            }
+        }
+
+        suspend fun seedIfEmpty(db: TimeboundDatabase) {
+            val dao = db.dao()
+            if (dao.countCities() > 0) return
+
+            // Seed Operating Cities matching uploaded layout tabs & North/Pan-India lanes
+            val lucknowId = dao.insertCity(CityEntity(name = "Lucknow", state = "Uttar Pradesh", distanceFromHubKm = 520))
+            val kolkataId = dao.insertCity(CityEntity(name = "Kolkata", state = "West Bengal", distanceFromHubKm = 1480))
+            val mumbaiId = dao.insertCity(CityEntity(name = "Mumbai", state = "Maharashtra", distanceFromHubKm = 1410))
+            dao.insertCity(CityEntity(name = "Chennai", state = "Tamil Nadu", distanceFromHubKm = 2170))
+            val noidaId = dao.insertCity(CityEntity(name = "Gautam Buddha Nagar", state = "Uttar Pradesh", distanceFromHubKm = 55))
+            dao.insertCity(CityEntity(name = "Delhi", state = "Delhi NCR", distanceFromHubKm = 40))
+            dao.insertCity(CityEntity(name = "Bengaluru", state = "Karnataka", distanceFromHubKm = 2140))
+            dao.insertCity(CityEntity(name = "Pune", state = "Maharashtra", distanceFromHubKm = 1440))
+
+            // Seed Vehicle Types dynamically matching uploaded route cards
+            val aceId = dao.insertVehicleType(
+                VehicleTypeEntity(
+                    name = "Tata Ace • 7ft",
+                    bodyLength = "7ft",
+                    weightCapacityTons = 1.0,
+                    dimensions = "7ft x 4.8ft x 4.8ft",
+                    description = "Compact mini truck ideal for city & regional FMCG loads.",
+                    imageKey = "ace",
+                    minimumFare = 1800.0,
+                    perKmRate = 16.0,
+                    additionalCharges = 480.0
+                )
+            )
+            dao.insertVehicleType(
+                VehicleTypeEntity(
+                    name = "Bolero • 8ft",
+                    bodyLength = "8ft",
+                    weightCapacityTons = 1.5,
+                    dimensions = "8ft x 5.5ft x 5ft",
+                    description = "Reliable pickup truck for agile intercity dispatch.",
+                    imageKey = "ace",
+                    minimumFare = 2000.0,
+                    perKmRate = 16.0,
+                    additionalCharges = 280.0
+                )
+            )
+            val containerId = dao.insertVehicleType(
+                VehicleTypeEntity(
+                    name = "Container • 32ft",
+                    bodyLength = "32ft",
+                    weightCapacityTons = 18.0,
+                    dimensions = "32ft x 8ft x 8.5ft",
+                    description = "Weatherproof closed container for electronics & retail freight.",
+                    imageKey = "container",
+                    minimumFare = 9500.0,
+                    perKmRate = 52.0,
+                    additionalCharges = 1060.0
+                )
+            )
+            dao.insertVehicleType(
+                VehicleTypeEntity(
+                    name = "Half Daala • 32ft",
+                    bodyLength = "32ft",
+                    weightCapacityTons = 9.0,
+                    dimensions = "32ft x 8ft x 4ft",
+                    description = "High-strength open half-body truck for steel & industrial cargo.",
+                    imageKey = "heavy",
+                    minimumFare = 10500.0,
+                    perKmRate = 58.0,
+                    additionalCharges = 840.0
+                )
+            )
+            dao.insertVehicleType(
+                VehicleTypeEntity(
+                    name = "Low Bed • 40ft",
+                    bodyLength = "40ft",
+                    weightCapacityTons = 60.0,
+                    dimensions = "40ft x 9.5ft",
+                    description = "Heavy multi-axle trailer for machinery and oversized loads.",
+                    imageKey = "heavy",
+                    minimumFare = 12800.0,
+                    perKmRate = 67.0,
+                    additionalCharges = 1160.0
+                )
+            )
+            dao.insertVehicleType(
+                VehicleTypeEntity(
+                    name = "14 Feet Truck",
+                    bodyLength = "14ft",
+                    weightCapacityTons = 4.0,
+                    dimensions = "14ft x 6ft x 6ft",
+                    description = "Mid-size commercial truck for warehouse replenishment.",
+                    imageKey = "container",
+                    minimumFare = 4200.0,
+                    perKmRate = 28.0,
+                    additionalCharges = 650.0
+                )
+            )
+
+            // Seed Goods Categories (including restricted items per spec)
+            dao.insertGoodsType(
+                GoodsTypeEntity(
+                    name = "FMCG & Packaged Food",
+                    description = "Boxed groceries, beverages, and sealed retail supplies.",
+                    handlingInstructions = "Keep dry and stack max 4 cartons high.",
+                    isRestricted = false
+                )
+            )
+            dao.insertGoodsType(
+                GoodsTypeEntity(
+                    name = "Industrial Machinery",
+                    description = "Motors, tools, generators, and fabrication equipment.",
+                    handlingInstructions = "Strapping and wooden skids required.",
+                    isRestricted = false
+                )
+            )
+            dao.insertGoodsType(
+                GoodsTypeEntity(
+                    name = "Electronics & Appliances",
+                    description = "TVs, servers, laptops, and boxed consumer electronics.",
+                    handlingInstructions = "Closed container mandatory. Handle fragile.",
+                    isRestricted = false
+                )
+            )
+            dao.insertGoodsType(
+                GoodsTypeEntity(
+                    name = "Textiles & Garments",
+                    description = "Bales of fabric, apparel boxes, and yarn rolls.",
+                    handlingInstructions = "Use waterproof tarpaulin on open trucks.",
+                    isRestricted = false
+                )
+            )
+            dao.insertGoodsType(
+                GoodsTypeEntity(
+                    name = "Flammable Chemicals & Explosives",
+                    description = "Fuel drums, fireworks, acid tanks, and combustible gases.",
+                    handlingInstructions = "Prohibited under standard freight booking policy.",
+                    isRestricted = true
+                )
+            )
+            dao.insertGoodsType(
+                GoodsTypeEntity(
+                    name = "Live Animals & Livestock",
+                    description = "Unpermitted transport of live animals or wildlife.",
+                    handlingInstructions = "Not supported by TIME BOUND commercial fleet.",
+                    isRestricted = true
+                )
+            )
+
+            // Seed Demo Users (Customer, Driver, Admin)
+            val custSalt = SecurityUtils.generateSalt()
+            val customerId = dao.insertUser(
+                UserEntity(
+                    fullName = "Akarsh",
+                    mobileNumber = "9876543210",
+                    email = "akarsh@timebound.in",
+                    passwordHash = SecurityUtils.hashPassword("Timebound@123", custSalt),
+                    passwordSalt = custSalt,
+                    role = UserRole.CUSTOMER,
+                    isMobileVerified = true,
+                    isEmailVerified = true,
+                    companyName = "Adclan Media Service",
+                    kycCompleted = false,
+                    walletBalance = 4250.0
+                )
+            )
+
+            val drvSalt = SecurityUtils.generateSalt()
+            val driverUserId = dao.insertUser(
+                UserEntity(
+                    fullName = "Rajesh Kumar",
+                    mobileNumber = "9811223344",
+                    email = "rajesh.driver@timebound.in",
+                    passwordHash = SecurityUtils.hashPassword("Driver@123", drvSalt),
+                    passwordSalt = drvSalt,
+                    role = UserRole.DRIVER,
+                    isMobileVerified = true,
+                    isEmailVerified = false
+                )
+            )
+
+            val adminSalt = SecurityUtils.generateSalt()
+            dao.insertUser(
+                UserEntity(
+                    fullName = "Operations Lead",
+                    mobileNumber = "9999000011",
+                    email = "admin@timebound.in",
+                    passwordHash = SecurityUtils.hashPassword("Admin@123", adminSalt),
+                    passwordSalt = adminSalt,
+                    role = UserRole.SUPER_ADMIN,
+                    isMobileVerified = true,
+                    isEmailVerified = true,
+                    kycCompleted = true
+                )
+            )
+
+            // Seed customer addresses matching uploaded layout
+            dao.insertAddress(
+                AddressEntity(
+                    userId = customerId,
+                    label = "Adclan Media Service",
+                    fullAddress = "C-50, Noida Authority, C Block, Sector 6, Noida",
+                    cityName = "Gautam Buddha Nagar",
+                    stateName = "Uttar Pradesh",
+                    addressType = "Loading"
+                )
+            )
+            dao.insertAddress(
+                AddressEntity(
+                    userId = customerId,
+                    label = "Transport Nagar Hub",
+                    fullAddress = "Plot 18, Phase II, Transport Nagar, Lucknow",
+                    cityName = "Lucknow",
+                    stateName = "Uttar Pradesh",
+                    addressType = "Unloading"
+                )
+            )
+
+            // Seed one sample trip
+            dao.insertTrip(
+                TripEntity(
+                    bookingRef = "TB-FTL-894210",
+                    userId = customerId,
+                    originCity = "Gautam Buddha Nagar",
+                    originAddress = "C-50, Sector 6, Noida",
+                    destCity = "Lucknow",
+                    destState = "Uttar Pradesh",
+                    vehicleTypeName = "Container • 32ft",
+                    truckImageKey = "container",
+                    goodsName = "Electronics & Appliances",
+                    loadType = "Full Truck",
+                    distanceKm = 520,
+                    estimatedFare = 37600.0,
+                    estimatedFareMin = 35700.0,
+                    estimatedFareMax = 42100.0,
+                    status = "In Transit"
+                )
+            )
+
+            // Seed one Pending Driver Application so Admin Console shows a real reviewable record immediately
+            val ownerId = dao.insertOwnerDetails(
+                OwnerDetailsEntity(
+                    userId = driverUserId,
+                    fullName = "Rajesh Kumar",
+                    maskedAadhaar = "XXXX-XXXX-9012",
+                    maskedPan = "BKZPK****M"
+                )
+            )
+            val vehicleId = dao.insertVehicle(
+                VehicleEntity(
+                    ownerId = ownerId,
+                    registrationNumber = "UP16KT4821",
+                    cityId = noidaId,
+                    vehicleTypeId = containerId
+                )
+            )
+            val driverDetailId = dao.insertDriverDetails(
+                DriverDetailsEntity(
+                    ownerId = ownerId,
+                    fullName = "Rajesh Kumar",
+                    mobileNumber = "9811223344",
+                    isSelfDriving = true
+                )
+            )
+            val appId = dao.insertApplication(
+                DriverApplicationEntity(
+                    referenceId = "TB-DRV-401982",
+                    userId = driverUserId,
+                    ownerId = ownerId,
+                    vehicleId = vehicleId,
+                    driverId = driverDetailId,
+                    cityId = noidaId,
+                    vehicleTypeId = containerId,
+                    status = ApplicationStatus.UNDER_REVIEW,
+                    remarks = "Initial documents received; verifying RC and Driving Licence."
+                )
+            )
+            dao.insertDocuments(
+                listOf(
+                    DocumentType.AADHAAR_FRONT,
+                    DocumentType.AADHAAR_BACK,
+                    DocumentType.PAN_FRONT,
+                    DocumentType.PAN_BACK,
+                    DocumentType.OWNER_SELFIE,
+                    DocumentType.RC_FRONT,
+                    DocumentType.RC_BACK,
+                    DocumentType.DL_FRONT,
+                    DocumentType.DL_BACK
+                ).map { type ->
+                    IdentityDocumentEntity(
+                        applicationId = appId,
+                        docType = type,
+                        localFilePath = "sample://$type",
+                        fileName = "${type.lowercase()}_sample.jpg",
+                        fileSizeBytes = 248_000L
+                    )
+                }
+            )
+            dao.insertStatusHistory(
+                ApplicationStatusHistoryEntity(
+                    applicationId = appId,
+                    previousStatus = "NEW",
+                    newStatus = ApplicationStatus.PENDING,
+                    adminName = "System",
+                    remarks = "Application submitted via mobile app."
+                )
+            )
+            dao.insertStatusHistory(
+                ApplicationStatusHistoryEntity(
+                    applicationId = appId,
+                    previousStatus = ApplicationStatus.PENDING,
+                    newStatus = ApplicationStatus.UNDER_REVIEW,
+                    adminName = "Operations Lead",
+                    remarks = "Assigned to verification desk."
+                )
+            )
+            dao.insertNotification(
+                NotificationEntity(
+                    userId = driverUserId,
+                    title = "Application Under Review",
+                    message = "Our team is currently reviewing your documents for TB-DRV-401982."
+                )
+            )
+            dao.insertAuditLog(
+                AuditLogEntity(
+                    actorName = "System",
+                    action = "SEED_MASTER_DATA",
+                    entityType = "PLATFORM",
+                    entityRef = "INIT",
+                    details = "Initialized ${8} cities, ${6} vehicle types, and ${6} goods categories."
+                )
+            )
+        }
+    }
+}
