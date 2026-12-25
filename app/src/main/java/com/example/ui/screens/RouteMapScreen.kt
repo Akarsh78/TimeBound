@@ -101,7 +101,9 @@ fun RouteMapScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
     onOpenLocationPicker: (Boolean) -> Unit,
-    onConfirmRoute: () -> Unit
+    onConfirmRoute: () -> Unit,
+    isExtraStop: Boolean = false,
+    extraStopIsLoading: Boolean = true
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -121,6 +123,8 @@ fun RouteMapScreen(
     }
 
     var selectingPickup by remember { mutableStateOf(!session.hasLoadingLocation) }
+    var extraStopPoint by remember { mutableStateOf<MapPoint?>(null) }
+    var extraStopAddress by remember { mutableStateOf("") }
     var userLocation by remember { mutableStateOf<MapPoint?>(null) }
     var isFetchingGps by remember { mutableStateOf(false) }
     var isGeocodingTap by remember { mutableStateOf(false) }
@@ -190,7 +194,14 @@ fun RouteMapScreen(
             val pt = MapPoint(loc.latitude, loc.longitude)
             userLocation = pt
             fitTrigger++
-            if (!isDriverMode && !session.hasLoadingLocation) {
+            if (isExtraStop) {
+                isGeocodingTap = true
+                val geocoded = PlacesSearchService.reverseGeocode(context, loc.latitude, loc.longitude)
+                extraStopPoint = pt
+                extraStopAddress = geocoded?.subtitle
+                    ?: String.format(Locale.US, "Pinned location (%.5f, %.5f)", loc.latitude, loc.longitude)
+                isGeocodingTap = false
+            } else if (!isDriverMode && !session.hasLoadingLocation) {
                 val geocoded = PlacesSearchService.reverseGeocode(context, loc.latitude, loc.longitude)
                 val city = geocoded?.cityName?.ifBlank { "Current Location" } ?: "Current Location"
                 val state = geocoded?.stateName?.ifBlank { "India" } ?: "India"
@@ -231,18 +242,24 @@ fun RouteMapScreen(
             scope.launch {
                 isGeocodingTap = true
                 val geocoded = PlacesSearchService.reverseGeocode(context, lat, lng)
-                val fallbackCity = activeCities.firstOrNull {
-                    geocoded?.subtitle?.contains(it.name, ignoreCase = true) == true
-                }?.name
-                val label = geocoded?.title ?: if (selectingPickup) "Pickup Pin" else "Delivery Pin"
-                val full = geocoded?.subtitle ?: String.format(Locale.US, "Pinned location (%.5f, %.5f)", lat, lng)
-                val city = fallbackCity ?: geocoded?.cityName?.ifBlank { label } ?: label
-                val state = geocoded?.stateName?.ifBlank { "India" } ?: "India"
-                if (selectingPickup) {
-                    viewModel.updateLoadingLocation(label, full, city, state, saveToRecent = true, lat = lat, lng = lng)
-                    selectingPickup = false
+                if (isExtraStop) {
+                    extraStopPoint = MapPoint(lat, lng)
+                    extraStopAddress = geocoded?.subtitle?.ifBlank { geocoded.title }
+                        ?: String.format(Locale.US, "Pinned stop (%.5f, %.5f)", lat, lng)
                 } else {
-                    viewModel.updateUnloadingLocation(label, full, city, state, saveToRecent = true, lat = lat, lng = lng)
+                    val fallbackCity = activeCities.firstOrNull {
+                        geocoded?.subtitle?.contains(it.name, ignoreCase = true) == true
+                    }?.name
+                    val label = geocoded?.title ?: if (selectingPickup) "Pickup Pin" else "Delivery Pin"
+                    val full = geocoded?.subtitle ?: String.format(Locale.US, "Pinned location (%.5f, %.5f)", lat, lng)
+                    val city = fallbackCity ?: geocoded?.cityName?.ifBlank { label } ?: label
+                    val state = geocoded?.stateName?.ifBlank { "India" } ?: "India"
+                    if (selectingPickup) {
+                        viewModel.updateLoadingLocation(label, full, city, state, saveToRecent = true, lat = lat, lng = lng)
+                        selectingPickup = false
+                    } else {
+                        viewModel.updateUnloadingLocation(label, full, city, state, saveToRecent = true, lat = lat, lng = lng)
+                    }
                 }
                 isGeocodingTap = false
             }
@@ -274,7 +291,12 @@ fun RouteMapScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isDriverMode) "Route & Pickup/Delivery Map" else "Interactive Route Map",
+                            text = when {
+                                isDriverMode -> "Route & Pickup/Delivery Map"
+                                isExtraStop && extraStopIsLoading -> "Pin Extra Loading Stop"
+                                isExtraStop -> "Pin Extra Unloading Stop"
+                                else -> "Interactive Route Map"
+                            },
                             style = MaterialTheme.typography.titleMedium.copy(
                                 color = TimeboundInk,
                                 fontWeight = FontWeight.Bold
@@ -283,8 +305,12 @@ fun RouteMapScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (isDriverMode) "Prepared for future live GPS tracking"
-                            else "Tap the map to set ${if (selectingPickup) "Pickup (P)" else "Delivery (D)"} pin",
+                            text = when {
+                                isDriverMode -> "Prepared for future live GPS tracking"
+                                isExtraStop && extraStopIsLoading -> "Tap the map to place your extra Loading pin (+L)"
+                                isExtraStop -> "Tap the map to place your extra Unloading pin (+U)"
+                                else -> "Tap the map to set ${if (selectingPickup) "Pickup (P)" else "Delivery (D)"} pin"
+                            },
                             style = MaterialTheme.typography.bodySmall.copy(color = TimeboundTextSecondary),
                             maxLines = 1
                         )
@@ -360,7 +386,7 @@ fun RouteMapScreen(
                 }
 
                 // Pickup & Delivery quick selector chips + Swap button (Customer Mode)
-                if (!isDriverMode) {
+                if (!isDriverMode && !isExtraStop) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -397,6 +423,26 @@ fun RouteMapScreen(
                             onSearchClick = { onOpenLocationPicker(false) },
                             modifier = Modifier.weight(1f),
                             testTag = "map_select_delivery_chip"
+                        )
+                    }
+                } else if (isExtraStop) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MapPinSelectorChip(
+                            isLoading = extraStopIsLoading,
+                            isSelected = true,
+                            text = extraStopAddress.ifBlank {
+                                if (extraStopIsLoading) "Tap map or search extra loading stop"
+                                else "Tap map or search extra unloading stop"
+                            },
+                            onSelectPinMode = {},
+                            onSearchClick = onBack,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "map_extra_stop_chip"
                         )
                     }
                 }
@@ -454,7 +500,10 @@ fun RouteMapScreen(
                 },
                 modifier = Modifier
                     .fillMaxSize()
-                    .testTag("interactive_map_view")
+                    .testTag("interactive_map_view"),
+                extraStop = if (isExtraStop) extraStopPoint else null,
+                extraStopLabel = if (extraStopIsLoading) "+L" else "+U",
+                extraStopIsLoading = extraStopIsLoading
             )
 
             // Floating status badge while geocoding a tapped point
@@ -643,7 +692,66 @@ fun RouteMapScreen(
                     }
                 }
 
-                if (isDriverMode) {
+                if (isExtraStop) {
+                    val accent = if (extraStopIsLoading) TimeboundGreen else TimeboundRed
+                    val bg = if (extraStopIsLoading) TimeboundGreenBg else TimeboundRedBg
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(bg)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(accent),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (extraStopIsLoading) "+L" else "+U",
+                                style = MaterialTheme.typography.labelSmall.copy(color = Color.White, fontWeight = FontWeight.Bold)
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = extraStopAddress.ifBlank { "Tap anywhere on the map to drop this stop pin" },
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = if (extraStopAddress.isNotBlank()) TimeboundTextPrimary else TimeboundTextSecondary
+                            ),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            if (extraStopAddress.isNotBlank()) {
+                                viewModel.addExtraStop(isLoading = extraStopIsLoading, address = extraStopAddress)
+                                onConfirmRoute()
+                            }
+                        },
+                        enabled = extraStopAddress.isNotBlank(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = accent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("confirm_extra_stop_pin_btn")
+                    ) {
+                        Text(
+                            text = when {
+                                extraStopAddress.isBlank() -> "Tap Map to Select Stop Pin"
+                                extraStopIsLoading -> "Add Loading Stop"
+                                else -> "Add Unloading Stop"
+                            },
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else if (isDriverMode) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

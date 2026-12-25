@@ -96,8 +96,10 @@ import com.example.data.model.GoodsTypeEntity
 import com.example.data.model.VehicleTypeEntity
 import com.example.data.repository.TimeboundRepository
 import com.example.firebase.CloudRepository
+import com.example.firebase.FtlRateRepository
 import com.example.ui.MainViewModel
 import com.example.ui.components.DirectionBadge
+import java.util.UUID
 import com.example.ui.components.RouteMapCard
 import com.example.ui.components.RoutePriceCard
 import com.example.ui.components.TruckThumbnail
@@ -134,11 +136,13 @@ fun CustomerHomeScreen(
     viewModel: MainViewModel,
     onOpenRouteExplorer: (String?) -> Unit,
     onOpenLocationPicker: (Boolean) -> Unit,
+    onOpenExtraStopPicker: (Boolean) -> Unit = {},
     onOpenRouteMap: () -> Unit = {},
     onOpenProfile: () -> Unit,
     onOpenCallSupport: () -> Unit,
     onBookingCreated: () -> Unit,
-    cloudRepository: CloudRepository? = null
+    cloudRepository: CloudRepository? = null,
+    ftlRateRepository: FtlRateRepository? = null
 ) {
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
     val session by viewModel.session.collectAsStateWithLifecycle()
@@ -487,7 +491,7 @@ fun CustomerHomeScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     OutlinedButton(
-                                        onClick = { addStopIsLoading = true },
+                                        onClick = { onOpenExtraStopPicker(true) },
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, TimeboundGreen.copy(alpha = 0.45f)),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -514,7 +518,7 @@ fun CustomerHomeScreen(
                                         )
                                     }
                                     OutlinedButton(
-                                        onClick = { addStopIsLoading = false },
+                                        onClick = { onOpenExtraStopPicker(false) },
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, TimeboundRed.copy(alpha = 0.4f)),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -788,7 +792,11 @@ fun CustomerHomeScreen(
                 ) {
                     HorizontalDivider(modifier = Modifier.weight(1f), color = TimeboundBorder)
                     Text(
-                        text = "  Showing prices for ${selectedDestCity.name}  ",
+                        text = if (selectedLoadType == "Full Truck") {
+                            "  Available trucks for ${selectedDestCity.name} • Manual FTL Quote  "
+                        } else {
+                            "  Showing prices for ${selectedDestCity.name}  "
+                        },
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = TimeboundTextSecondary
                         )
@@ -799,20 +807,25 @@ fun CustomerHomeScreen(
             }
         }
 
-        // Dynamic Truck Price Preview Cards from DB
+        // Dynamic Truck Cards from DB (no auto-fare for Full Truck!)
         if (selectedDestCity != null) {
+            val isFullTruckMode = selectedLoadType == "Full Truck"
             val liveRoadKm = if (
                 session.routeDistanceKm != null &&
                 session.destCity.equals(selectedDestCity.name, ignoreCase = true)
             ) session.routeDistanceKm?.roundToInt()?.coerceAtLeast(1) else null
 
             items(activeVehicles.take(2), key = { it.id }) { vehicle ->
-                val (_, fare) = viewModel.calculateEstimate(
-                    vehicle = vehicle,
-                    originCityName = session.originCity,
-                    destCity = selectedDestCity,
-                    overrideDistanceKm = liveRoadKm
-                )
+                val (_, fare) = if (isFullTruckMode) {
+                    0 to 0.0
+                } else {
+                    viewModel.calculateEstimate(
+                        vehicle = vehicle,
+                        originCityName = session.originCity,
+                        destCity = selectedDestCity,
+                        overrideDistanceKm = liveRoadKm
+                    )
+                }
                 RoutePriceCard(
                     originCity = session.originCity,
                     originState = originCityState,
@@ -820,9 +833,10 @@ fun CustomerHomeScreen(
                     destState = selectedDestCity.state,
                     vehicle = vehicle,
                     estimatedFare = fare,
+                    showRateQuotePending = isFullTruckMode,
                     onClick = {
                         if (!session.hasValidRoute) {
-                            locationValidationError = "Select both loading (source) and unloading (destination) locations to book."
+                            locationValidationError = "Select both loading (source) and unloading (destination) locations to request a truck."
                             onOpenLocationPicker(!session.hasLoadingLocation)
                         } else {
                             bookingVehicle = vehicle
@@ -851,7 +865,7 @@ fun CustomerHomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Check more prices on this lane",
+                            text = if (selectedLoadType == "Full Truck") "Explore all trucks & submit FTL lead" else "Check more prices on this lane",
                             style = MaterialTheme.typography.titleSmall.copy(
                                 color = TimeboundInk,
                                 fontWeight = FontWeight.SemiBold
@@ -871,9 +885,17 @@ fun CustomerHomeScreen(
     }
 
     if (addStopIsLoading != null) {
-        AddStopDialog(
+        val pickupPt = if (session.originLat != null && session.originLng != null) {
+            com.example.data.remote.MapPoint(session.originLat!!, session.originLng!!)
+        } else null
+        val deliveryPt = if (session.destLat != null && session.destLng != null) {
+            com.example.data.remote.MapPoint(session.destLat!!, session.destLng!!)
+        } else null
+        AddStopMapDialog(
             isLoading = addStopIsLoading!!,
             cities = activeCities,
+            pickupPoint = pickupPt,
+            deliveryPoint = deliveryPt,
             onDismiss = { addStopIsLoading = null },
             onAdd = { address ->
                 viewModel.addExtraStop(isLoading = addStopIsLoading!!, address = address)
@@ -910,7 +932,8 @@ fun CustomerHomeScreen(
                 bookingVehicle = null
                 onBookingCreated()
             },
-            cloudRepository = cloudRepository
+            cloudRepository = cloudRepository,
+            ftlRateRepository = ftlRateRepository
         )
     }
 }
@@ -977,80 +1000,6 @@ private fun ExtraStopChipRow(
     }
 }
 
-@Composable
-private fun AddStopDialog(
-    isLoading: Boolean,
-    cities: List<CityEntity>,
-    onDismiss: () -> Unit,
-    onAdd: (String) -> Unit
-) {
-    var addressText by remember { mutableStateOf("") }
-    val title = if (isLoading) "Add Loading Point" else "Add Unloading Point"
-    val hint = if (isLoading) "Enter extra pickup / loading address" else "Enter extra drop / unloading address"
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = if (isLoading) "Add another point where the truck should pick up load (+${formatInr(TimeboundRepository.EXTRA_STOP_SURCHARGE)} est.)."
-                    else "Add another stop where the truck should unload goods (+${formatInr(TimeboundRepository.EXTRA_STOP_SURCHARGE)} est.).",
-                    style = MaterialTheme.typography.bodySmall.copy(color = TimeboundTextSecondary)
-                )
-                OutlinedTextField(
-                    value = addressText,
-                    onValueChange = { addressText = it },
-                    label = { Text(hint) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("add_stop_address_input")
-                )
-                if (cities.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(cities.take(6), key = { it.id }) { city ->
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = TimeboundSkyPill,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable {
-                                        addressText = if (addressText.isBlank()) "${city.name}, ${city.state}"
-                                        else "${addressText.trim()}, ${city.name}"
-                                    }
-                            ) {
-                                Text(
-                                    text = "+ ${city.name}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        color = TimeboundBlueDeep,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val trimmed = addressText.trim()
-                    if (trimmed.isNotEmpty()) onAdd(trimmed)
-                },
-                enabled = addressText.trim().isNotEmpty(),
-                modifier = Modifier.testTag("confirm_add_stop_btn")
-            ) {
-                Text("Add Stop")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}
 
 @Composable
 private fun ConnectedRouteRow(
@@ -1109,7 +1058,8 @@ fun RoutePriceExplorerScreen(
     onBack: () -> Unit,
     onOpenLocationPicker: (Boolean) -> Unit,
     onBookingCreated: () -> Unit,
-    cloudRepository: CloudRepository? = null
+    cloudRepository: CloudRepository? = null,
+    ftlRateRepository: FtlRateRepository? = null
 ) {
     val session by viewModel.session.collectAsStateWithLifecycle()
     val activeCities by viewModel.activeCities.collectAsStateWithLifecycle()
@@ -1332,13 +1282,18 @@ fun RoutePriceExplorerScreen(
                     )
                 }
 
+                val isFullTruckMode = selectedLoadType == "Full Truck"
                 items(activeVehicles, key = { it.id }) { vehicle ->
-                    val (_, fare) = viewModel.calculateEstimate(
-                        vehicle = vehicle,
-                        originCityName = session.originCity,
-                        destCity = selectedDestCity,
-                        overrideDistanceKm = liveRoadKm
-                    )
+                    val (_, fare) = if (isFullTruckMode) {
+                        0 to 0.0
+                    } else {
+                        viewModel.calculateEstimate(
+                            vehicle = vehicle,
+                            originCityName = session.originCity,
+                            destCity = selectedDestCity,
+                            overrideDistanceKm = liveRoadKm
+                        )
+                    }
                     RoutePriceCard(
                         originCity = session.originCity,
                         originState = originState,
@@ -1346,6 +1301,7 @@ fun RoutePriceExplorerScreen(
                         destState = selectedDestCity.state,
                         vehicle = vehicle,
                         estimatedFare = fare,
+                        showRateQuotePending = isFullTruckMode,
                         onClick = { bookingVehicle = vehicle }
                     )
                 }
@@ -1353,7 +1309,7 @@ fun RoutePriceExplorerScreen(
                 item {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isMatchingLiveRoute) TimeboundGreenBg else TimeboundBorder.copy(alpha = 0.65f),
+                        color = if (isFullTruckMode) Color(0xFFFFF8E1) else if (isMatchingLiveRoute) TimeboundGreenBg else TimeboundBorder.copy(alpha = 0.65f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
@@ -1364,13 +1320,13 @@ fun RoutePriceExplorerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (isMatchingLiveRoute) {
-                                    "Live road distance via ${session.routeProvider ?: "Routing API"} (${liveRoadKm ?: 0} km) • Showing estimated budget range"
-                                } else {
-                                    "Showing estimated budget range • final fare confirmed after booking"
+                                text = when {
+                                    isFullTruckMode -> "FTL rates are manually prepared and approved by the Supply Team. Submit a lead to receive a final quotation."
+                                    isMatchingLiveRoute -> "Live road distance via ${session.routeProvider ?: "Routing API"} (${liveRoadKm ?: 0} km) • Showing Part Load estimated budget range"
+                                    else -> "Showing Part Load estimated budget range • final fare confirmed after booking"
                                 },
                                 style = MaterialTheme.typography.labelMedium.copy(
-                                    color = if (isMatchingLiveRoute) TimeboundGreen else TimeboundTextSecondary
+                                    color = if (isFullTruckMode) Color(0xFF92400E) else if (isMatchingLiveRoute) TimeboundGreen else TimeboundTextSecondary
                                 )
                             )
                         }
@@ -1412,7 +1368,8 @@ fun RoutePriceExplorerScreen(
                 bookingVehicle = null
                 onBookingCreated()
             },
-            cloudRepository = cloudRepository
+            cloudRepository = cloudRepository,
+            ftlRateRepository = ftlRateRepository
         )
     }
 }
@@ -1434,7 +1391,8 @@ fun BookingConfirmSheet(
     liveRouteProvider: String? = null,
     onDismiss: () -> Unit,
     onBooked: () -> Unit,
-    cloudRepository: CloudRepository? = null
+    cloudRepository: CloudRepository? = null,
+    ftlRateRepository: FtlRateRepository? = null
 ) {
     val scope = rememberCoroutineScope()
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
@@ -1443,20 +1401,30 @@ fun BookingConfirmSheet(
     var selectedGoods by remember(goodsList) {
         mutableStateOf(goodsList.firstOrNull { !it.isRestricted })
     }
+    var materialDescription by remember { mutableStateOf("") }
+    var weightTonsInput by remember { mutableStateOf("") }
+    var preferredDateInput by remember { mutableStateOf("") }
+    var isSubmitting by remember { mutableStateOf(false) }
+    val sheetIdempotencyKey = remember(originCity, destCity.name, vehicle.id, loadType) {
+        "ftl_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+    }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var addStopIsLoading by remember { mutableStateOf<Boolean?>(null) }
     val isFullTruck = loadType == "Full Truck"
     val extraLoadStops = if (isFullTruck) session.extraLoadingStops else emptyList()
     val extraUnloadStops = if (isFullTruck) session.extraUnloadingStops else emptyList()
     val extraStopsCount = extraLoadStops.size + extraUnloadStops.size
-    val liveEstimateFare = remember(vehicle, distanceKm, loadType, extraStopsCount) {
-        val stopsCharge = if (isFullTruck) extraStopsCount * TimeboundRepository.EXTRA_STOP_SURCHARGE else 0.0
-        val raw = vehicle.minimumFare + (distanceKm * vehicle.perKmRate) + vehicle.additionalCharges + stopsCharge
-        val adjusted = if (loadType == "Part Load") raw * 0.42 else raw
-        ((adjusted / 100.0).roundToInt() * 100).toDouble()
+    // Auto-fare ONLY for Part Load; Full Truck stays strictly 0.0 / Rate Pending!
+    val liveEstimateFare = remember(vehicle, distanceKm, loadType) {
+        if (isFullTruck) {
+            0.0
+        } else {
+            val raw = vehicle.minimumFare + (distanceKm * vehicle.perKmRate) + vehicle.additionalCharges
+            (((raw * 0.42) / 100.0).roundToInt() * 100).toDouble()
+        }
     }
     val (rangeMin, rangeMax) = remember(liveEstimateFare) {
-        computeEstimateRange(liveEstimateFare)
+        if (isFullTruck) 0.0 to 0.0 else computeEstimateRange(liveEstimateFare)
     }
 
     val etaText = remember(liveDurationMinutes) {
@@ -1672,45 +1640,93 @@ fun BookingConfirmSheet(
                 Text(errorMsg!!, style = MaterialTheme.typography.bodySmall.copy(color = TimeboundRed))
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = TimeboundCanvas,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                val distanceCharge = distanceKm * vehicle.perKmRate
-                val rawSubtotal = vehicle.minimumFare + distanceCharge + vehicle.additionalCharges
-                val isPartLoad = loadType == "Part Load"
-                val partLoadSavings = if (isPartLoad) rawSubtotal * 0.58 else 0.0
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Base Fare", style = MaterialTheme.typography.bodySmall, color = TimeboundTextSecondary)
-                        Text(formatInr(vehicle.minimumFare), style = MaterialTheme.typography.bodySmall)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            if (isFullTruck) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = weightTonsInput,
+                    onValueChange = { weightTonsInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                    label = { Text("Approx. Weight in Tons (optional)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ftl_weight_tons_input")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = preferredDateInput,
+                    onValueChange = { preferredDateInput = it },
+                    label = { Text("Preferred Loading Date (YYYY-MM-DD, optional)") },
+                    placeholder = { Text("e.g., 2026-12-30") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ftl_loading_date_input")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = materialDescription,
+                    onValueChange = { materialDescription = it },
+                    label = { Text("Material / Requirement Notes (optional)") },
+                    maxLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ftl_material_notes_input")
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFFFF8E1),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ftl_manual_rate_notice")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
-                            "Distance ($distanceKm km × ${formatInr(vehicle.perKmRate)}/km)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TimeboundTextSecondary
+                            text = "Rate Status: Rate Pending",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF92400E)
+                            )
                         )
-                        Text(formatInr(distanceCharge), style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            text = "No automatic freight rate is calculated for Full Truck loads. Our Supply Team will review your requirement and share an approved quotation manually.",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = Color(0xFF78350F)
+                            )
+                        )
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Additional Charges", style = MaterialTheme.typography.bodySmall, color = TimeboundTextSecondary)
-                        Text(formatInr(vehicle.additionalCharges), style = MaterialTheme.typography.bodySmall)
-                    }
-                    val stopsCharge = if (isFullTruck) extraStopsCount * TimeboundRepository.EXTRA_STOP_SURCHARGE else 0.0
-                    if (isFullTruck && extraStopsCount > 0) {
+                }
+            } else {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = TimeboundCanvas,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val distanceCharge = distanceKm * vehicle.perKmRate
+                    val rawSubtotal = vehicle.minimumFare + distanceCharge + vehicle.additionalCharges
+                    val partLoadSavings = rawSubtotal * 0.58
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Base Fare", style = MaterialTheme.typography.bodySmall, color = TimeboundTextSecondary)
+                            Text(formatInr(vehicle.minimumFare), style = MaterialTheme.typography.bodySmall)
+                        }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(
-                                "Extra Stops ($extraStopsCount × ${formatInr(TimeboundRepository.EXTRA_STOP_SURCHARGE)})",
+                                "Distance ($distanceKm km × ${formatInr(vehicle.perKmRate)}/km)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TimeboundTextSecondary
                             )
-                            Text(formatInr(stopsCharge), style = MaterialTheme.typography.bodySmall)
+                            Text(formatInr(distanceCharge), style = MaterialTheme.typography.bodySmall)
                         }
-                    }
-                    if (isPartLoad) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Additional Charges", style = MaterialTheme.typography.bodySmall, color = TimeboundTextSecondary)
+                            Text(formatInr(vehicle.additionalCharges), style = MaterialTheme.typography.bodySmall)
+                        }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(
                                 "Part Load Sharing Savings",
@@ -1721,28 +1737,28 @@ fun BookingConfirmSheet(
                                 style = MaterialTheme.typography.bodySmall.copy(color = TimeboundGreen, fontWeight = FontWeight.Medium)
                             )
                         }
-                    }
-                    HorizontalDivider(color = TimeboundBorder, modifier = Modifier.padding(vertical = 4.dp))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Estimated Budget ($loadType)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                        HorizontalDivider(color = TimeboundBorder, modifier = Modifier.padding(vertical = 4.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Estimated Budget (Part Load)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                Text(
+                                    "Estimate range • final fare confirmed after booking",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = TimeboundTextSecondary)
+                                )
+                            }
                             Text(
-                                "Estimate range • final fare confirmed after booking",
-                                style = MaterialTheme.typography.labelSmall.copy(color = TimeboundTextSecondary)
+                                formatFareRange(rangeMin, rangeMax),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = JetBrainsMono,
+                                    color = TimeboundNavy,
+                                    fontWeight = FontWeight.Bold
+                                )
                             )
                         }
-                        Text(
-                            formatFareRange(rangeMin, rangeMax),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = JetBrainsMono,
-                                color = TimeboundNavy,
-                                fontWeight = FontWeight.Bold
-                            )
-                        )
                     }
                 }
             }
@@ -1751,6 +1767,7 @@ fun BookingConfirmSheet(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = onDismiss,
+                    enabled = !isSubmitting,
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier
                         .weight(0.4f)
@@ -1759,6 +1776,7 @@ fun BookingConfirmSheet(
                     Text("Cancel")
                 }
                 Button(
+                    enabled = !isSubmitting,
                     onClick = {
                         val goods = selectedGoods
                         val uid = user?.id
@@ -1770,6 +1788,8 @@ fun BookingConfirmSheet(
                             errorMsg = "Select an allowed goods category."
                             return@Button
                         }
+                        val parsedWeight = weightTonsInput.toDoubleOrNull() ?: 0.0
+                        isSubmitting = true
                         scope.launch {
                             viewModel.repository.createTripBooking(
                                 userId = uid,
@@ -1781,24 +1801,68 @@ fun BookingConfirmSheet(
                                 goods = goods,
                                 loadType = loadType,
                                 distanceKm = distanceKm,
-                                estimatedFare = liveEstimateFare,
+                                estimatedFare = if (isFullTruck) 0.0 else liveEstimateFare,
                                 extraLoadingStops = extraLoadStops,
-                                extraUnloadingStops = extraUnloadStops
+                                extraUnloadingStops = extraUnloadStops,
+                                destAddress = destAddress,
+                                materialDescription = materialDescription,
+                                weightTons = parsedWeight,
+                                preferredLoadingDate = preferredDateInput,
+                                idempotencyKey = if (isFullTruck) sheetIdempotencyKey else null
                             ).onSuccess { ref ->
-                                cloudRepository?.saveCloudTrip(
-                                    bookingRef = ref,
-                                    originCity = originCity,
-                                    destCity = destCity.name,
-                                    vehicleTypeName = vehicle.name,
-                                    goodsName = goods.name,
-                                    loadType = loadType,
-                                    distanceKm = distanceKm,
-                                    estimatedFare = liveEstimateFare
-                                )
-                                viewModel.clearExtraStops()
-                                viewModel.showMessage("Booking confirmed: $ref")
+                                if (isFullTruck) {
+                                    ftlRateRepository?.createFtlLead(
+                                        idempotencyKey = sheetIdempotencyKey,
+                                        bookingRef = ref,
+                                        vendorCompany = user?.companyName ?: "",
+                                        originCity = originCity,
+                                        originAddress = originAddress,
+                                        destCity = destCity.name,
+                                        destState = destCity.state,
+                                        destAddress = destAddress,
+                                        extraLoadingStops = extraLoadStops,
+                                        extraUnloadingStops = extraUnloadStops,
+                                        vehicleTypeName = vehicle.name,
+                                        goodsName = goods.name,
+                                        materialDescription = materialDescription,
+                                        weightTons = parsedWeight,
+                                        preferredLoadingDate = preferredDateInput,
+                                        distanceKm = distanceKm
+                                    )
+                                    cloudRepository?.saveCloudTrip(
+                                        bookingRef = ref,
+                                        originCity = originCity,
+                                        destCity = destCity.name,
+                                        vehicleTypeName = vehicle.name,
+                                        goodsName = goods.name,
+                                        loadType = loadType,
+                                        distanceKm = distanceKm,
+                                        estimatedFare = 0.0,
+                                        status = "Rate Pending"
+                                    )
+                                    viewModel.clearExtraStops()
+                                    viewModel.showMessage("FTL lead submitted ($ref) • Rate Pending")
+                                } else {
+                                    cloudRepository?.saveCloudTrip(
+                                        bookingRef = ref,
+                                        originCity = originCity,
+                                        destCity = destCity.name,
+                                        vehicleTypeName = vehicle.name,
+                                        goodsName = goods.name,
+                                        loadType = loadType,
+                                        distanceKm = distanceKm,
+                                        estimatedFare = liveEstimateFare,
+                                        status = "Confirmed"
+                                    )
+                                    viewModel.clearExtraStops()
+                                    viewModel.showMessage("Booking confirmed: $ref")
+                                }
+                                isSubmitting = false
                                 onBooked()
-                            }.onFailure { errorMsg = it.message }
+                            }.onFailure {
+                                isSubmitting = false
+                                errorMsg = it.message
+                            }
                         }
                     },
                     shape = RoundedCornerShape(999.dp),
@@ -1808,7 +1872,15 @@ fun BookingConfirmSheet(
                         .height(50.dp)
                         .testTag("confirm_booking_btn")
                 ) {
-                    Text("Confirm Booking", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = when {
+                            isSubmitting -> "Submitting..."
+                            isFullTruck -> "Submit FTL Lead"
+                            else -> "Confirm Booking"
+                        },
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(22.dp))
@@ -1816,9 +1888,17 @@ fun BookingConfirmSheet(
     }
 
     if (addStopIsLoading != null) {
-        AddStopDialog(
+        val pickupPt = if (session.originLat != null && session.originLng != null) {
+            com.example.data.remote.MapPoint(session.originLat!!, session.originLng!!)
+        } else null
+        val deliveryPt = if (session.destLat != null && session.destLng != null) {
+            com.example.data.remote.MapPoint(session.destLat!!, session.destLng!!)
+        } else null
+        AddStopMapDialog(
             isLoading = addStopIsLoading!!,
             cities = activeCities,
+            pickupPoint = pickupPt,
+            deliveryPoint = deliveryPt,
             onDismiss = { addStopIsLoading = null },
             onAdd = { address ->
                 viewModel.addExtraStop(isLoading = addStopIsLoading!!, address = address)

@@ -50,7 +50,7 @@ class CloudRepository(private val db: FirebaseFirestore) {
                 val payload = mapOf(
                     "userId" to uid,
                     "displayName" to displayName.take(100).ifBlank { "TIME BOUND User" },
-                    "role" to role.takeIf { it in setOf("CUSTOMER", "DRIVER", "SUPER_ADMIN") }.let { it ?: "CUSTOMER" },
+                    "role" to role.takeIf { it in setOf("CUSTOMER", "DRIVER") }.let { it ?: "CUSTOMER" },
                     "kycDone" to false,
                     "walletBalance" to 4250.0,
                     "createdAt" to FieldValue.serverTimestamp(),

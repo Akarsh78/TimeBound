@@ -17,7 +17,254 @@ service cloud.firestore {
       return ts is timestamp && ts <= request.time;
     }
 
+    // Trusted RBAC role helpers (backed by Owner/Admin-controlled /roles/{uid}, never client claims)
+    function isBootstrapOwner() {
+      return isSignedIn() &&
+        ('email' in request.auth.token) &&
+        request.auth.token.email == 'akarshsrivastava088@gmail.com' &&
+        ('email_verified' in request.auth.token) &&
+        request.auth.token.email_verified == true;
+    }
+    function callerRole() {
+      return isBootstrapOwner() ? 'OWNER' :
+        (isSignedIn() &&
+          exists(/databases/$(database)/documents/roles/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/roles/$(request.auth.uid)).data.active == true
+            ? get(/databases/$(database)/documents/roles/$(request.auth.uid)).data.role
+            : 'CUSTOMER');
+    }
+    function isOwnerRole(r) {
+      return r in ['OWNER', 'SUPER_ADMIN', 'ADMIN'];
+    }
+    function isSupplyRole(r) {
+      return r in ['OWNER', 'SUPER_ADMIN', 'ADMIN', 'SUPPLY_TEAM'];
+    }
+    function isOpsRole(r) {
+      return r in ['OWNER', 'SUPER_ADMIN', 'ADMIN', 'SUPPLY_TEAM', 'OPERATIONS'];
+    }
+    function isOwnerOrAdmin() {
+      return isOwnerRole(callerRole());
+    }
+    function isSupplyTeam() {
+      return isSupplyRole(callerRole());
+    }
+    function isOperationsStaff() {
+      return isOpsRole(callerRole());
+    }
+    function optStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+    function optTs(data, key) {
+      return !(key in data) || isValidTimestamp(data[key]);
+    }
+    function optNum(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
     // --- Validation Blueprints ---
+    function isValidRoleAssignment(data, targetUid) {
+      return data.userId is string && data.userId == targetUid &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100)) &&
+        data.role in ['OWNER', 'SUPER_ADMIN', 'ADMIN', 'SUPPLY_TEAM', 'OPERATIONS', 'DRIVER', 'CUSTOMER'] &&
+        data.active is bool &&
+        data.assignedByUid is string && data.assignedByUid.size() >= 1 && data.assignedByUid.size() <= 128 &&
+        (!('assignedByName' in data) || (data.assignedByName is string && data.assignedByName.size() <= 100)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFtlRateSettings(data) {
+      return data.approvalRequired is bool &&
+        data.negotiationEnabled is bool &&
+        (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128)) &&
+        (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 100)) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFtlLead(data) {
+      return data.bookingRef is string && data.bookingRef.size() >= 3 && data.bookingRef.size() <= 40 &&
+        data.idempotencyKey is string && data.idempotencyKey.size() >= 6 && data.idempotencyKey.size() <= 128 &&
+        data.vendorUserId is string && data.vendorUserId.size() >= 1 && data.vendorUserId.size() <= 128 &&
+        optStr(data, 'vendorName', 120) &&
+        optStr(data, 'vendorCompany', 140) &&
+        data.originCity is string && data.originCity.size() >= 1 && data.originCity.size() <= 100 &&
+        optStr(data, 'originAddress', 300) &&
+        data.destCity is string && data.destCity.size() >= 1 && data.destCity.size() <= 100 &&
+        optStr(data, 'destState', 80) &&
+        optStr(data, 'destAddress', 300) &&
+        (!('extraLoadingStops' in data) || (data.extraLoadingStops is list && data.extraLoadingStops.size() <= 5)) &&
+        (!('extraUnloadingStops' in data) || (data.extraUnloadingStops is list && data.extraUnloadingStops.size() <= 5)) &&
+        data.vehicleTypeName is string && data.vehicleTypeName.size() >= 1 && data.vehicleTypeName.size() <= 100 &&
+        data.goodsName is string && data.goodsName.size() >= 1 && data.goodsName.size() <= 120 &&
+        optStr(data, 'materialDescription', 500) &&
+        optNum(data, 'weightTons', 0, 500) &&
+        optStr(data, 'preferredLoadingDate', 30) &&
+        data.distanceKm is int && data.distanceKm >= 1 && data.distanceKm <= 10000 &&
+        data.leadStatus in [
+          'NEW_LEAD', 'RATE_PENDING', 'SUPPLY_REVIEW', 'RATE_ENTERED',
+          'PENDING_APPROVAL', 'RATE_FINALISED', 'RATE_SHARED', 'NEGOTIATION',
+          'ORDER_CONFIRMED', 'TRUCK_ASSIGNED', 'PICKUP', 'IN_TRANSIT',
+          'DELIVERED', 'POD_SUBMITTED', 'ORDER_COMPLETED', 'CANCELLED'
+        ] &&
+        data.rateStatus in [
+          'RATE_PENDING', 'RATE_ENTERED', 'PENDING_APPROVAL',
+          'RATE_APPROVED', 'RATE_REJECTED', 'RATE_REVISED', 'RATE_SHARED'
+        ] &&
+        data.activeRevisionNumber is int && data.activeRevisionNumber >= 0 && data.activeRevisionNumber <= 500 &&
+        optNum(data, 'sharedRevisionNumber', 1, 500) &&
+        optNum(data, 'sharedFreightRate', 0.01, 50000000) &&
+        optNum(data, 'sharedAdditionalCharges', 0, 10000000) &&
+        optNum(data, 'sharedTotalAmount', 0.01, 60000000) &&
+        optStr(data, 'sharedVehicleType', 100) &&
+        optStr(data, 'sharedOrigin', 140) &&
+        optStr(data, 'sharedDestination', 140) &&
+        optStr(data, 'sharedValidUntil', 30) &&
+        optStr(data, 'sharedRemarks', 1000) &&
+        optStr(data, 'sharedByUid', 128) &&
+        optStr(data, 'sharedByName', 100) &&
+        optTs(data, 'sharedAt') &&
+        data.vendorResponseStatus in ['NONE', 'ACCEPTED', 'REJECTED', 'NEGOTIATION_REQUESTED'] &&
+        optStr(data, 'vendorResponseNote', 1000) &&
+        optTs(data, 'vendorRespondedAt') &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFtlLeadUpdate(data, changed) {
+      return data.leadStatus in [
+          'NEW_LEAD', 'RATE_PENDING', 'SUPPLY_REVIEW', 'RATE_ENTERED',
+          'PENDING_APPROVAL', 'RATE_FINALISED', 'RATE_SHARED', 'NEGOTIATION',
+          'ORDER_CONFIRMED', 'TRUCK_ASSIGNED', 'PICKUP', 'IN_TRANSIT',
+          'DELIVERED', 'POD_SUBMITTED', 'ORDER_COMPLETED', 'CANCELLED'
+        ] &&
+        data.rateStatus in [
+          'RATE_PENDING', 'RATE_ENTERED', 'PENDING_APPROVAL',
+          'RATE_APPROVED', 'RATE_REJECTED', 'RATE_REVISED', 'RATE_SHARED'
+        ] &&
+        data.activeRevisionNumber is int && data.activeRevisionNumber >= 0 && data.activeRevisionNumber <= 500 &&
+        data.vendorResponseStatus in ['NONE', 'ACCEPTED', 'REJECTED', 'NEGOTIATION_REQUESTED'] &&
+        isValidTimestamp(data.updatedAt) &&
+        (!changed.hasAny(['sharedTotalAmount']) || (data.sharedTotalAmount is number && data.sharedTotalAmount > 0 && data.sharedTotalAmount <= 60000000)) &&
+        (!changed.hasAny(['sharedFreightRate']) || (data.sharedFreightRate is number && data.sharedFreightRate > 0 && data.sharedFreightRate <= 50000000)) &&
+        (!changed.hasAny(['sharedAdditionalCharges']) || (data.sharedAdditionalCharges is number && data.sharedAdditionalCharges >= 0 && data.sharedAdditionalCharges <= 10000000)) &&
+        (!changed.hasAny(['sharedRevisionNumber']) || (data.sharedRevisionNumber is int && data.sharedRevisionNumber >= 1 && data.sharedRevisionNumber <= 500)) &&
+        (!changed.hasAny(['sharedRemarks']) || (data.sharedRemarks is string && data.sharedRemarks.size() <= 1000)) &&
+        (!changed.hasAny(['vendorResponseNote']) || (data.vendorResponseNote is string && data.vendorResponseNote.size() <= 1000)) &&
+        (!changed.hasAny(['vendorRespondedAt']) || isValidTimestamp(data.vendorRespondedAt)) &&
+        (!changed.hasAny(['sharedAt']) || isValidTimestamp(data.sharedAt));
+    }
+
+    function canUpdateFtlLead(r, changed) {
+      return
+        // Action 1: Owner/Admin can approve, reject, share, or advance FTL workflow
+        (isOwnerRole(r) &&
+          changed.hasOnly([
+            'leadStatus', 'rateStatus', 'activeRevisionNumber',
+            'sharedRevisionNumber', 'sharedFreightRate', 'sharedAdditionalCharges',
+            'sharedTotalAmount', 'sharedVehicleType', 'sharedOrigin', 'sharedDestination',
+            'sharedValidUntil', 'sharedRemarks', 'sharedByUid', 'sharedByName', 'sharedAt',
+            'vendorResponseStatus', 'updatedAt'
+          ]) &&
+          (incoming().rateStatus != 'RATE_SHARED' ||
+            (existing().rateStatus in ['RATE_APPROVED', 'RATE_SHARED'] && incoming().sharedTotalAmount > 0))
+        ) ||
+        // Action 2: Supply Team can enter/revise status (never self-approve when approvalRequired != false!)
+        (r == 'SUPPLY_TEAM' &&
+          changed.hasOnly([
+            'leadStatus', 'rateStatus', 'activeRevisionNumber',
+            'sharedRevisionNumber', 'sharedFreightRate', 'sharedAdditionalCharges',
+            'sharedTotalAmount', 'sharedVehicleType', 'sharedOrigin', 'sharedDestination',
+            'sharedValidUntil', 'sharedRemarks', 'sharedByUid', 'sharedByName', 'sharedAt',
+            'vendorResponseStatus', 'updatedAt'
+          ]) &&
+          (incoming().rateStatus in ['RATE_PENDING', 'RATE_ENTERED', 'PENDING_APPROVAL', 'RATE_REVISED'] ||
+            (incoming().rateStatus == 'RATE_SHARED' && existing().rateStatus == 'RATE_APPROVED' && incoming().sharedTotalAmount > 0) ||
+            (incoming().rateStatus == 'RATE_APPROVED' &&
+              exists(/databases/$(database)/documents/ftl_config/rate_settings) &&
+              get(/databases/$(database)/documents/ftl_config/rate_settings).data.approvalRequired == false))
+        ) ||
+        // Action 3: Operations can advance confirmed order fulfillment stages
+        (isOpsRole(r) &&
+          existing().leadStatus in ['ORDER_CONFIRMED', 'TRUCK_ASSIGNED', 'PICKUP', 'IN_TRANSIT', 'DELIVERED', 'POD_SUBMITTED'] &&
+          changed.hasOnly(['leadStatus', 'updatedAt']) &&
+          incoming().leadStatus in ['TRUCK_ASSIGNED', 'PICKUP', 'IN_TRANSIT', 'DELIVERED', 'POD_SUBMITTED', 'ORDER_COMPLETED']
+        ) ||
+        // Action 4: Vendor responds to an EXPLICITLY SHARED quotation only (cannot tamper with rate fields!)
+        (existing().vendorUserId == request.auth.uid &&
+          existing().rateStatus == 'RATE_SHARED' &&
+          existing().leadStatus == 'RATE_SHARED' &&
+          changed.hasOnly(['vendorResponseStatus', 'vendorResponseNote', 'vendorRespondedAt', 'leadStatus', 'updatedAt']) &&
+          incoming().rateStatus == existing().rateStatus &&
+          (
+            (incoming().vendorResponseStatus == 'ACCEPTED' && incoming().leadStatus == 'ORDER_CONFIRMED') ||
+            (incoming().vendorResponseStatus == 'REJECTED' && incoming().leadStatus == 'SUPPLY_REVIEW') ||
+            (incoming().vendorResponseStatus == 'NEGOTIATION_REQUESTED' && incoming().leadStatus == 'NEGOTIATION' &&
+              (!exists(/databases/$(database)/documents/ftl_config/rate_settings) ||
+               get(/databases/$(database)/documents/ftl_config/rate_settings).data.negotiationEnabled == true))
+          )
+        ) ||
+        // Action 5: Vendor cancels own lead before order confirmation
+        (existing().vendorUserId == request.auth.uid &&
+          existing().leadStatus in ['NEW_LEAD', 'RATE_PENDING', 'SUPPLY_REVIEW', 'RATE_ENTERED', 'PENDING_APPROVAL', 'RATE_FINALISED', 'RATE_SHARED', 'NEGOTIATION'] &&
+          changed.hasOnly(['leadStatus', 'vendorResponseNote', 'updatedAt']) &&
+          incoming().leadStatus == 'CANCELLED'
+        );
+    }
+
+    function isValidInternalRate(data, leadId) {
+      return data.leadId is string && data.leadId == leadId &&
+        data.revisionNumber is int && data.revisionNumber >= 1 && data.revisionNumber <= 500 &&
+        data.currentRevision is bool &&
+        data.proposedFreightRate is number && data.proposedFreightRate > 0 && data.proposedFreightRate <= 50000000 &&
+        data.additionalCharges is number && data.additionalCharges >= 0 && data.additionalCharges <= 10000000 &&
+        data.totalAmount is number && data.totalAmount == (data.proposedFreightRate + data.additionalCharges) &&
+        data.vehicleType is string && data.vehicleType.size() >= 1 && data.vehicleType.size() <= 100 &&
+        data.origin is string && data.origin.size() >= 1 && data.origin.size() <= 140 &&
+        data.destination is string && data.destination.size() >= 1 && data.destination.size() <= 140 &&
+        data.validUntil is string && data.validUntil.size() >= 8 && data.validUntil.size() <= 30 &&
+        (!('quotationRemarks' in data) || (data.quotationRemarks is string && data.quotationRemarks.size() <= 1000)) &&
+        (!('internalNotes' in data) || (data.internalNotes is string && data.internalNotes.size() <= 2000)) &&
+        data.rateStatus in ['RATE_ENTERED', 'PENDING_APPROVAL', 'RATE_APPROVED', 'RATE_REJECTED', 'RATE_REVISED', 'RATE_SHARED'] &&
+        data.enteredByUid is string && data.enteredByUid.size() >= 1 && data.enteredByUid.size() <= 128 &&
+        data.enteredByName is string && data.enteredByName.size() >= 1 && data.enteredByName.size() <= 100 &&
+        isValidTimestamp(data.enteredAt) &&
+        (!('approvedByUid' in data) || (data.approvedByUid is string && data.approvedByUid.size() <= 128)) &&
+        (!('approvedByName' in data) || (data.approvedByName is string && data.approvedByName.size() <= 100)) &&
+        (!('approvedAt' in data) || isValidTimestamp(data.approvedAt)) &&
+        (!('approvalRemarks' in data) || (data.approvalRemarks is string && data.approvalRemarks.size() <= 1000)) &&
+        (!('sharedByUid' in data) || (data.sharedByUid is string && data.sharedByUid.size() <= 128)) &&
+        (!('sharedByName' in data) || (data.sharedByName is string && data.sharedByName.size() <= 100)) &&
+        (!('sharedAt' in data) || isValidTimestamp(data.sharedAt)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRateHistoryEvent(data, leadId) {
+      return data.leadId is string && data.leadId == leadId &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
+        data.revisionNumber is int && data.revisionNumber >= 0 && data.revisionNumber <= 500 &&
+        data.previousStatus is string && data.previousStatus.size() <= 40 &&
+        data.newStatus is string && data.newStatus.size() <= 40 &&
+        (!('amountSnapshot' in data) || (data.amountSnapshot is number && data.amountSnapshot >= 0 && data.amountSnapshot <= 60000000)) &&
+        data.actorUid is string && data.actorUid == request.auth.uid &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+        data.actorRole is string && data.actorRole.size() >= 2 && data.actorRole.size() <= 30 &&
+        (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 1000)) &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidAuditLog(data) {
+      return data.actorUid is string && data.actorUid == request.auth.uid &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+        data.actorRole is string && data.actorRole.size() >= 2 && data.actorRole.size() <= 30 &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
+        data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 40 &&
+        data.entityRef is string && data.entityRef.size() >= 1 && data.entityRef.size() <= 80 &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 1500 &&
+        isValidTimestamp(data.createdAt);
+    }
+
     function isValidUserProfile(data, userId) {
       return data.userId is string && data.userId == userId &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
@@ -39,7 +286,7 @@ service cloud.firestore {
         data.loadType in ['Full Truck', 'Part Load'] &&
         data.distanceKm is int && data.distanceKm >= 1 && data.distanceKm <= 10000 &&
         data.estimatedFare is number && data.estimatedFare >= 0 && data.estimatedFare <= 5000000 &&
-        data.status in ['Confirmed', 'In Transit', 'Delivered', 'Cancelled'] &&
+        data.status in ['Rate Pending', 'Confirmed', 'In Transit', 'Delivered', 'Cancelled'] &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -76,7 +323,185 @@ service cloud.firestore {
         isValidTimestamp(data.createdAt);
     }
 
-    // --- Collection Match Blocks ---
+    // --- Trusted RBAC Roles Collection ---
+    match /roles/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isOwnerOrAdmin());
+      allow list: if isOwnerOrAdmin();
+      allow create: if isValidId(userId) && isOwnerOrAdmin() &&
+        incoming().keys().hasAll(['userId', 'role', 'active', 'assignedByUid', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'email', 'displayName', 'role', 'active', 'assignedByUid', 'assignedByName', 'createdAt', 'updatedAt']) &&
+        isValidRoleAssignment(incoming(), userId);
+      allow update: if isValidId(userId) && isOwnerOrAdmin() &&
+        isValidRoleAssignment(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // --- Global FTL Rate Configuration ---
+    match /ftl_config/{configId} {
+      allow get: if isValidId(configId) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidId(configId) && isOwnerOrAdmin() &&
+        incoming().keys().hasAll(['approvalRequired', 'negotiationEnabled', 'updatedAt']) &&
+        incoming().keys().hasOnly(['approvalRequired', 'negotiationEnabled', 'updatedByUid', 'updatedByName', 'updatedAt']) &&
+        isValidFtlRateSettings(incoming());
+      allow update: if isValidId(configId) && isOwnerOrAdmin() &&
+        isValidFtlRateSettings(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['approvalRequired', 'negotiationEnabled', 'updatedByUid', 'updatedByName', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- Central FTL Leads (Zero Internal/Unapproved Rates Stored Here!) ---
+    match /ftl_leads/{leadId} {
+      allow get: if isValidId(leadId) && isSignedIn() &&
+        (existing().vendorUserId == request.auth.uid || isOperationsStaff());
+      allow list: if isSignedIn() &&
+        (resource.data.vendorUserId == request.auth.uid || isOperationsStaff());
+
+      // New Lead MUST start strictly as NEW_LEAD + RATE_PENDING with zero rate fields populated!
+      allow create: if isValidId(leadId) && isSignedIn() &&
+        incoming().vendorUserId == request.auth.uid &&
+        incoming().idempotencyKey == leadId &&
+        incoming().keys().hasAll([
+          'bookingRef', 'idempotencyKey', 'vendorUserId', 'originCity', 'destCity',
+          'vehicleTypeName', 'goodsName', 'distanceKm', 'leadStatus', 'rateStatus',
+          'activeRevisionNumber', 'vendorResponseStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'bookingRef', 'idempotencyKey', 'vendorUserId', 'vendorName', 'vendorCompany',
+          'originCity', 'originAddress', 'destCity', 'destState', 'destAddress',
+          'extraLoadingStops', 'extraUnloadingStops', 'vehicleTypeName', 'goodsName',
+          'materialDescription', 'weightTons', 'preferredLoadingDate', 'distanceKm',
+          'leadStatus', 'rateStatus', 'activeRevisionNumber', 'vendorResponseStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidFtlLead(incoming()) &&
+        incoming().leadStatus == 'NEW_LEAD' &&
+        incoming().rateStatus == 'RATE_PENDING' &&
+        incoming().activeRevisionNumber == 0 &&
+        incoming().vendorResponseStatus == 'NONE';
+
+      allow update: if isValidId(leadId) && isSignedIn() &&
+        incoming().bookingRef == existing().bookingRef &&
+        incoming().idempotencyKey == existing().idempotencyKey &&
+        incoming().vendorUserId == existing().vendorUserId &&
+        incoming().createdAt == existing().createdAt &&
+        isValidFtlLeadUpdate(incoming(), incoming().diff(existing()).affectedKeys()) &&
+        canUpdateFtlLead(callerRole(), incoming().diff(existing()).affectedKeys());
+
+      allow delete: if false;
+
+      // Confidential Supply Team Manual Rate Revisions (STRICTLY DENIED to Vendors!)
+      match /internal_rates/{rateId} {
+        allow get: if isValidId(leadId) && isValidId(rateId) && isSupplyTeam();
+        allow list: if isValidId(leadId) && isSupplyTeam();
+
+        allow create: if isValidId(leadId) && isValidId(rateId) && isSupplyTeam() &&
+          incoming().keys().hasAll([
+            'leadId', 'revisionNumber', 'currentRevision', 'proposedFreightRate',
+            'additionalCharges', 'totalAmount', 'vehicleType', 'origin', 'destination',
+            'validUntil', 'rateStatus', 'enteredByUid', 'enteredByName', 'enteredAt',
+            'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'leadId', 'revisionNumber', 'currentRevision', 'proposedFreightRate',
+            'additionalCharges', 'totalAmount', 'vehicleType', 'origin', 'destination',
+            'validUntil', 'quotationRemarks', 'internalNotes', 'rateStatus',
+            'enteredByUid', 'enteredByName', 'enteredAt',
+            'approvedByUid', 'approvedByName', 'approvedAt', 'approvalRemarks',
+            'sharedByUid', 'sharedByName', 'sharedAt',
+            'createdAt', 'updatedAt'
+          ]) &&
+          isValidInternalRate(incoming(), leadId) &&
+          incoming().enteredByUid == request.auth.uid &&
+          incoming().rateStatus in ['RATE_ENTERED', 'RATE_REVISED', 'PENDING_APPROVAL'];
+
+        allow update: if isValidId(leadId) && isValidId(rateId) &&
+          isValidInternalRate(incoming(), leadId) &&
+          incoming().leadId == existing().leadId &&
+          incoming().revisionNumber == existing().revisionNumber &&
+          incoming().enteredByUid == existing().enteredByUid &&
+          incoming().createdAt == existing().createdAt && (
+            // Owner/Admin can approve, reject, mark non-current, or mark shared
+            (isOwnerOrAdmin() &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'proposedFreightRate', 'additionalCharges', 'totalAmount',
+                'vehicleType', 'origin', 'destination', 'validUntil',
+                'quotationRemarks', 'internalNotes', 'rateStatus', 'currentRevision',
+                'approvedByUid', 'approvedByName', 'approvedAt', 'approvalRemarks',
+                'sharedByUid', 'sharedByName', 'sharedAt', 'updatedAt'
+              ])
+            ) ||
+            // Supply Team can edit unapproved drafts, mark non-current on revision, submit for approval, or share APPROVED rate
+            (isSupplyTeam() &&
+              (
+                // Edit draft before approval (cannot edit an already approved/shared rate amounts!)
+                (existing().rateStatus in ['RATE_ENTERED', 'RATE_REVISED', 'RATE_REJECTED'] &&
+                  incoming().rateStatus in ['RATE_ENTERED', 'RATE_REVISED', 'PENDING_APPROVAL'] &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'proposedFreightRate', 'additionalCharges', 'totalAmount',
+                    'vehicleType', 'origin', 'destination', 'validUntil',
+                    'quotationRemarks', 'internalNotes', 'rateStatus', 'currentRevision', 'updatedAt'
+                  ])) ||
+                // Mark prior revision non-current when creating a new revision
+                (incoming().currentRevision == false &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['currentRevision', 'updatedAt'])) ||
+                // Share an already-approved revision
+                (existing().rateStatus == 'RATE_APPROVED' &&
+                  incoming().rateStatus == 'RATE_SHARED' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['rateStatus', 'sharedByUid', 'sharedByName', 'sharedAt', 'updatedAt'])) ||
+                // Direct finalise ONLY when company approval toggle is disabled
+                (existing().rateStatus in ['RATE_ENTERED', 'RATE_REVISED'] &&
+                  incoming().rateStatus == 'RATE_APPROVED' &&
+                  exists(/databases/$(database)/documents/ftl_config/rate_settings) &&
+                  get(/databases/$(database)/documents/ftl_config/rate_settings).data.approvalRequired == false &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'rateStatus', 'approvedByUid', 'approvedByName', 'approvedAt', 'approvalRemarks', 'updatedAt'
+                  ]))
+              )
+            )
+          );
+
+        // Rate revisions are immutable history; never delete!
+        allow delete: if false;
+      }
+
+      // Append-only Rate Revision & Action History (STRICTLY DENIED to Vendors for read!)
+      match /rate_history/{eventId} {
+        allow get: if isValidId(leadId) && isValidId(eventId) && isSupplyTeam();
+        allow list: if isValidId(leadId) && isSupplyTeam();
+        allow create: if isValidId(leadId) && isValidId(eventId) && isSignedIn() &&
+          incoming().keys().hasAll([
+            'leadId', 'action', 'revisionNumber', 'previousStatus', 'newStatus',
+            'actorUid', 'actorName', 'actorRole', 'createdAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'leadId', 'action', 'revisionNumber', 'previousStatus', 'newStatus',
+            'amountSnapshot', 'actorUid', 'actorName', 'actorRole', 'remarks', 'createdAt'
+          ]) &&
+          isValidRateHistoryEvent(incoming(), leadId) && (
+            isSupplyTeam() ||
+            (incoming().action in ['VENDOR_ACCEPTED', 'VENDOR_REJECTED', 'VENDOR_NEGOTIATION_REQUESTED'] &&
+              get(/databases/$(database)/documents/ftl_leads/$(leadId)).data.vendorUserId == request.auth.uid)
+          );
+        allow update, delete: if false;
+      }
+    }
+
+    // --- Central Immutable Audit Logs ---
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isSupplyTeam();
+      allow list: if isSupplyTeam();
+      allow create: if isValidId(logId) && isSignedIn() &&
+        incoming().keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityRef', 'details', 'createdAt']) &&
+        incoming().keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityRef', 'details', 'createdAt']) &&
+        isValidAuditLog(incoming()) &&
+        (isSupplyTeam() || incoming().action in ['FTL_LEAD_CREATED', 'VENDOR_ACCEPTED', 'VENDOR_REJECTED', 'VENDOR_NEGOTIATION_REQUESTED']);
+      allow update, delete: if false;
+    }
+
+    // --- Existing Personal Collections (Preserved Intact) ---
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
@@ -107,14 +532,14 @@ service cloud.firestore {
           incoming().keys().hasAll(['userId', 'bookingRef', 'originCity', 'destCity', 'vehicleTypeName', 'goodsName', 'loadType', 'distanceKm', 'estimatedFare', 'status', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['userId', 'bookingRef', 'originCity', 'destCity', 'vehicleTypeName', 'goodsName', 'loadType', 'distanceKm', 'estimatedFare', 'status', 'createdAt', 'updatedAt']) &&
           isValidCloudTrip(incoming(), userId) &&
-          incoming().status == 'Confirmed';
+          incoming().status in ['Rate Pending', 'Confirmed'];
 
         allow update: if isValidId(userId) && isValidId(tripId) && isOwner(userId) &&
           isValidCloudTrip(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
-          existing().status == 'Confirmed' &&
+          existing().status in ['Rate Pending', 'Confirmed'] &&
           incoming().status == 'Cancelled';
 
         allow delete: if isValidId(userId) && isValidId(tripId) && isOwner(userId);

@@ -6,6 +6,7 @@ import com.example.data.repository.SessionManager
 import com.example.data.repository.TimeboundRepository
 import com.example.firebase.AiAssistantRepository
 import com.example.firebase.CloudRepository
+import com.example.firebase.FtlRateRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,6 +19,7 @@ class TimeboundApp : Application() {
     lateinit var repository: TimeboundRepository
         private set
     val cloudRepository: CloudRepository by lazy { CloudRepository(this) }
+    val ftlRateRepository: FtlRateRepository by lazy { FtlRateRepository(this) }
     val aiRepository: AiAssistantRepository by lazy { AiAssistantRepository() }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

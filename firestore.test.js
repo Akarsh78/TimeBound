@@ -219,3 +219,509 @@ test("AI chat_messages, doc_analyses, and decision_checks enforce owner isolatio
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("decision_checks").get());
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("doc_analyses").get());
 });
+
+// --- Manual FTL Rate Management RBAC & Split Visibility Tests ---
+
+const OWNER_EMAIL = "akarshsrivastava088@gmail.com";
+const OWNER_UID = "owner_uid_001";
+const SUPPLY_UID = "supply_uid_001";
+const OPS_UID = "ops_uid_001";
+const VENDOR_UID = "vendor_uid_001";
+const OTHER_VENDOR_UID = "vendor_uid_002";
+
+function ownerCtx() {
+  return testEnv.authenticatedContext(OWNER_UID, {
+    email: OWNER_EMAIL,
+    email_verified: true,
+  });
+}
+
+async function seedRoles({ supply = true, ops = true, adminUid = null } = {}) {
+  const past = new Date(Date.now() - 10000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    if (supply) {
+      await db.collection("roles").doc(SUPPLY_UID).set({
+        userId: SUPPLY_UID,
+        email: "supply@timebound.in",
+        displayName: "Supply Lead",
+        role: "SUPPLY_TEAM",
+        active: true,
+        assignedByUid: OWNER_UID,
+        assignedByName: "Owner",
+        createdAt: past,
+        updatedAt: past,
+      });
+    }
+    if (ops) {
+      await db.collection("roles").doc(OPS_UID).set({
+        userId: OPS_UID,
+        email: "ops@timebound.in",
+        displayName: "Ops Executive",
+        role: "OPERATIONS",
+        active: true,
+        assignedByUid: OWNER_UID,
+        assignedByName: "Owner",
+        createdAt: past,
+        updatedAt: past,
+      });
+    }
+    if (adminUid) {
+      await db.collection("roles").doc(adminUid).set({
+        userId: adminUid,
+        email: "admin@timebound.in",
+        displayName: "Admin",
+        role: "ADMIN",
+        active: true,
+        assignedByUid: OWNER_UID,
+        assignedByName: "Owner",
+        createdAt: past,
+        updatedAt: past,
+      });
+    }
+  });
+}
+
+function newLeadPayload(leadId, vendorUid = VENDOR_UID, nowOffsetMs = 3000) {
+  const ts = new Date(Date.now() - nowOffsetMs);
+  return {
+    bookingRef: "TB-FTL-500101",
+    idempotencyKey: leadId,
+    vendorUserId: vendorUid,
+    vendorName: "Vendor Alpha",
+    vendorCompany: "Alpha Industries",
+    originCity: "Gautam Buddha Nagar",
+    originAddress: "Sector 62, Noida",
+    destCity: "Lucknow",
+    destState: "Uttar Pradesh",
+    destAddress: "Transport Nagar",
+    extraLoadingStops: ["Okhla Phase 2"],
+    extraUnloadingStops: ["Kanpur Bypass"],
+    vehicleTypeName: "Container 32ft",
+    goodsName: "Electronics",
+    materialDescription: "Palletized LED monitors",
+    weightTons: 12.5,
+    preferredLoadingDate: "2027-01-10",
+    distanceKm: 520,
+    leadStatus: "NEW_LEAD",
+    rateStatus: "RATE_PENDING",
+    activeRevisionNumber: 0,
+    vendorResponseStatus: "NONE",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+function internalRatePayload(leadId, rev = 1, enteredByUid = SUPPLY_UID, status = "RATE_ENTERED") {
+  const ts = new Date(Date.now() - 2000);
+  return {
+    leadId,
+    revisionNumber: rev,
+    currentRevision: true,
+    proposedFreightRate: 42000,
+    additionalCharges: 2500,
+    totalAmount: 44500,
+    vehicleType: "Container 32ft",
+    origin: "Gautam Buddha Nagar",
+    destination: "Lucknow",
+    validUntil: "2027-01-31",
+    quotationRemarks: "Excludes detention after 12 hours",
+    internalNotes: "CONFIDENTIAL: carrier quote is 38000",
+    rateStatus: status,
+    enteredByUid,
+    enteredByName: "Supply Lead",
+    enteredAt: ts,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+test("FTL collections deny all unauthenticated access", async () => {
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauth.collection("roles").doc(SUPPLY_UID).get());
+  await assertFails(unauth.collection("ftl_config").doc("rate_settings").get());
+  await assertFails(unauth.collection("ftl_leads").get());
+  await assertFails(unauth.collection("ftl_leads").doc("lead_001").get());
+  await assertFails(unauth.collection("ftl_leads").doc("lead_001").collection("internal_rates").get());
+  await assertFails(unauth.collection("ftl_leads").doc("lead_001").collection("rate_history").get());
+  await assertFails(unauth.collection("audit_logs").get());
+});
+
+test("Roles RBAC: verified bootstrap Owner assigns roles; spoofed email & vendors denied", async () => {
+  const ownerDb = ownerCtx().firestore();
+  const spoofOwnerDb = testEnv.authenticatedContext("spoof_uid", {
+    email: OWNER_EMAIL,
+    email_verified: false,
+  }).firestore();
+  const vendorDb = testEnv.authenticatedContext(VENDOR_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+
+  // Vendor cannot self-assign role
+  await assertFails(
+    vendorDb.collection("roles").doc(VENDOR_UID).set({
+      userId: VENDOR_UID,
+      role: "OWNER",
+      active: true,
+      assignedByUid: VENDOR_UID,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Unverified email spoofing bootstrap owner is DENIED
+  await assertFails(
+    spoofOwnerDb.collection("roles").doc(SUPPLY_UID).set({
+      userId: SUPPLY_UID,
+      email: "supply@timebound.in",
+      role: "SUPPLY_TEAM",
+      active: true,
+      assignedByUid: "spoof_uid",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Verified bootstrap Owner can assign & list roles and update settings
+  await assertSucceeds(
+    ownerDb.collection("roles").doc(SUPPLY_UID).set({
+      userId: SUPPLY_UID,
+      email: "supply@timebound.in",
+      displayName: "Supply Lead",
+      role: "SUPPLY_TEAM",
+      active: true,
+      assignedByUid: OWNER_UID,
+      assignedByName: "Owner",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(ownerDb.collection("roles").get());
+  await assertSucceeds(
+    ownerDb.collection("ftl_config").doc("rate_settings").set({
+      approvalRequired: true,
+      negotiationEnabled: true,
+      updatedByUid: OWNER_UID,
+      updatedByName: "Owner",
+      updatedAt: past,
+    })
+  );
+
+  // Supply Team cannot list roles or alter approval settings
+  const supplyDb = testEnv.authenticatedContext(SUPPLY_UID).firestore();
+  await assertSucceeds(supplyDb.collection("roles").doc(SUPPLY_UID).get());
+  await assertFails(supplyDb.collection("roles").get());
+  await assertFails(
+    supplyDb.collection("ftl_config").doc("rate_settings").update({
+      approvalRequired: false,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+test("FTL lead creation enforces RATE_PENDING, idempotencyKey == leadId, zero rate fields, and vendor isolation", async () => {
+  await seedRoles();
+  const vendorDb = testEnv.authenticatedContext(VENDOR_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_VENDOR_UID).firestore();
+  const supplyDb = testEnv.authenticatedContext(SUPPLY_UID).firestore();
+  const leadId = "lead_idem_001";
+
+  // Reject mismatched idempotencyKey
+  await assertFails(
+    vendorDb.collection("ftl_leads").doc(leadId).set({
+      ...newLeadPayload("different_key"),
+    })
+  );
+
+  // Reject pre-populated freight rate or non-pending status
+  await assertFails(
+    vendorDb.collection("ftl_leads").doc(leadId).set({
+      ...newLeadPayload(leadId),
+      sharedTotalAmount: 35000,
+    })
+  );
+  await assertFails(
+    vendorDb.collection("ftl_leads").doc(leadId).set({
+      ...newLeadPayload(leadId),
+      rateStatus: "RATE_APPROVED",
+    })
+  );
+
+  // Valid lead succeeds
+  await assertSucceeds(vendorDb.collection("ftl_leads").doc(leadId).set(newLeadPayload(leadId)));
+
+  // Vendor filtered query succeeds; cross-vendor read/list denied
+  await assertSucceeds(vendorDb.collection("ftl_leads").where("vendorUserId", "==", VENDOR_UID).get());
+  await assertFails(vendorDb.collection("ftl_leads").get());
+  await assertFails(otherDb.collection("ftl_leads").doc(leadId).get());
+  await assertFails(otherDb.collection("ftl_leads").where("vendorUserId", "==", VENDOR_UID).get());
+
+  // Supply Team can read all leads
+  await assertSucceeds(supplyDb.collection("ftl_leads").get());
+});
+
+test("Internal rates & history are strictly invisible to vendors; fail-safe approval & sharing enforced", async () => {
+  await seedRoles();
+  const vendorDb = testEnv.authenticatedContext(VENDOR_UID).firestore();
+  const supplyDb = testEnv.authenticatedContext(SUPPLY_UID).firestore();
+  const opsDb = testEnv.authenticatedContext(OPS_UID).firestore();
+  const ownerDb = ownerCtx().firestore();
+  const leadId = "lead_rate_001";
+  const rateId = "rev_1";
+  const nowMinus1s = new Date(Date.now() - 1000);
+
+  await assertSucceeds(vendorDb.collection("ftl_leads").doc(leadId).set(newLeadPayload(leadId)));
+
+  // Vendor and Operations cannot create or read internal_rates or rate_history
+  await assertFails(
+    vendorDb.collection("ftl_leads").doc(leadId).collection("internal_rates").doc(rateId).set(
+      internalRatePayload(leadId, 1, VENDOR_UID)
+    )
+  );
+  await assertFails(
+    opsDb.collection("ftl_leads").doc(leadId).collection("internal_rates").doc(rateId).set(
+      internalRatePayload(leadId, 1, OPS_UID)
+    )
+  );
+
+  // Reject inconsistent totalAmount (proposed + additional != total)
+  await assertFails(
+    supplyDb.collection("ftl_leads").doc(leadId).collection("internal_rates").doc(rateId).set({
+      ...internalRatePayload(leadId, 1, SUPPLY_UID),
+      totalAmount: 40000,
+    })
+  );
+
+  // Supply Team creates Rev 1 draft
+  const rateRef = supplyDb.collection("ftl_leads").doc(leadId).collection("internal_rates").doc(rateId);
+  await assertSucceeds(rateRef.set(internalRatePayload(leadId, 1, SUPPLY_UID)));
+  await assertSucceeds(
+    supplyDb.collection("ftl_leads").doc(leadId).update({
+      leadStatus: "RATE_ENTERED",
+      rateStatus: "RATE_ENTERED",
+      activeRevisionNumber: 1,
+      updatedAt: nowMinus1s,
+    })
+  );
+
+  // Vendor strictly denied read of internal_rates and rate_history
+  await assertFails(vendorDb.collection("ftl_leads").doc(leadId).collection("internal_rates").doc(rateId).get());
+  await assertFails(vendorDb.collection("ftl_leads").doc(leadId).collection("internal_rates").get());
+  await assertFails(vendorDb.collection("ftl_leads").doc(leadId).collection("rate_history").get());
+
+  // Supply Team CANNOT self-approve when ftl_config/rate_settings does not exist (fail-safe)
+  await assertFails(
+    rateRef.update({
+      rateStatus: "RATE_APPROVED",
+      approvedByUid: SUPPLY_UID,
+      approvedByName: "Supply Lead",
+      approvedAt: nowMinus1s,
+      updatedAt: nowMinus1s,
+    })
+  );
+  await assertFails(
+    supplyDb.collection("ftl_leads").doc(leadId).update({
+      rateStatus: "RATE_APPROVED",
+      updatedAt: nowMinus1s,
+    })
+  );
+
+  // Supply Team submits for approval
+  await assertSucceeds(rateRef.update({ rateStatus: "PENDING_APPROVAL", updatedAt: nowMinus1s }));
+  await assertSucceeds(
+    supplyDb.collection("ftl_leads").doc(leadId).update({
+      leadStatus: "PENDING_APPROVAL",
+      rateStatus: "PENDING_APPROVAL",
+      updatedAt: nowMinus1s,
+    })
+  );
+
+  // Supply Team CANNOT share unapproved rate
+  await assertFails(
+    supplyDb.collection("ftl_leads").doc(leadId).update({
+      leadStatus: "RATE_SHARED",
+      rateStatus: "RATE_SHARED",
+      sharedTotalAmount: 44500,
+      updatedAt: nowMinus1s,
+    })
+  );
+
+  // Set approvalRequired = true explicitly; Supply Team still cannot self-approve
+  await assertSucceeds(
+    ownerDb.collection("ftl_config").doc("rate_settings").set({
+      approvalRequired: true,
+      negotiationEnabled: true,
+      updatedByUid: OWNER_UID,
+      updatedByName: "Owner",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertFails(
+    supplyDb.collection("ftl_leads").doc(leadId).update({
+      rateStatus: "RATE_APPROVED",
+      updatedAt: nowMinus1s,
+    })
+  );
+
+  // Owner approves Rev 1
+  await assertSucceeds(
+    ownerDb.collection("ftl_leads").doc(leadId).collection("internal_rates").doc(rateId).update({
+      rateStatus: "RATE_APPROVED",
+      approvedByUid: OWNER_UID,
+      approvedByName: "Owner",
+      approvedAt: nowMinus1s,
+      approvalRemarks: "Margin verified",
+      updatedAt: nowMinus1s,
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("ftl_leads").doc(leadId).update({
+      leadStatus: "RATE_FINALISED",
+      rateStatus: "RATE_APPROVED",
+      updatedAt: nowMinus1s,
+    })
+  );
+
+  // Supply Team shares approved Rev 1 (no internalNotes copied)
+  await assertSucceeds(
+    rateRef.update({
+      rateStatus: "RATE_SHARED",
+      sharedByUid: SUPPLY_UID,
+      sharedByName: "Supply Lead",
+      sharedAt: nowMinus1s,
+      updatedAt: nowMinus1s,
+    })
+  );
+  await assertSucceeds(
+    supplyDb.collection("ftl_leads").doc(leadId).update({
+      leadStatus: "RATE_SHARED",
+      rateStatus: "RATE_SHARED",
+      sharedRevisionNumber: 1,
+      sharedFreightRate: 42000,
+      sharedAdditionalCharges: 2500,
+      sharedTotalAmount: 44500,
+      sharedVehicleType: "Container 32ft",
+      sharedOrigin: "Gautam Buddha Nagar",
+      sharedDestination: "Lucknow",
+      sharedValidUntil: "2027-01-31",
+      sharedRemarks: "Excludes detention after 12 hours",
+      sharedByUid: SUPPLY_UID,
+      sharedByName: "Supply Lead",
+      sharedAt: nowMinus1s,
+      vendorResponseStatus: "NONE",
+      updatedAt: nowMinus1s,
+    })
+  );
+
+  // Cannot delete internal rate revision
+  await assertFails(ownerDb.collection("ftl_leads").doc(leadId).collection("internal_rates").doc(rateId).delete());
+
+  // Vendor cannot tamper with sharedTotalAmount or rateStatus
+  await assertFails(
+    vendorDb.collection("ftl_leads").doc(leadId).update({
+      sharedTotalAmount: 1000,
+      updatedAt: nowMinus1s,
+    })
+  );
+  // Vendor can Accept shared quote -> ORDER_CONFIRMED
+  await assertSucceeds(
+    vendorDb.collection("ftl_leads").doc(leadId).update({
+      vendorResponseStatus: "ACCEPTED",
+      vendorResponseNote: "Confirmed for loading",
+      vendorRespondedAt: nowMinus1s,
+      leadStatus: "ORDER_CONFIRMED",
+      updatedAt: nowMinus1s,
+    })
+  );
+
+  // Operations can advance confirmed fulfillment stage
+  await assertSucceeds(
+    opsDb.collection("ftl_leads").doc(leadId).update({
+      leadStatus: "TRUCK_ASSIGNED",
+      updatedAt: nowMinus1s,
+    })
+  );
+
+  // Direct finalise allowed for Supply Team ONLY when approvalRequired == false
+  await assertSucceeds(
+    ownerDb.collection("ftl_config").doc("rate_settings").update({
+      approvalRequired: false,
+      updatedAt: nowMinus1s,
+    })
+  );
+  const lead2 = "lead_direct_002";
+  await assertSucceeds(vendorDb.collection("ftl_leads").doc(lead2).set(newLeadPayload(lead2)));
+  const rate2 = supplyDb.collection("ftl_leads").doc(lead2).collection("internal_rates").doc("rev_1");
+  await assertSucceeds(rate2.set(internalRatePayload(lead2, 1, SUPPLY_UID)));
+  await assertSucceeds(
+    rate2.update({
+      rateStatus: "RATE_APPROVED",
+      approvedByUid: SUPPLY_UID,
+      approvedByName: "Supply Lead",
+      approvedAt: nowMinus1s,
+      updatedAt: nowMinus1s,
+    })
+  );
+});
+
+test("rate_history and audit_logs are append-only and vendor read-denied", async () => {
+  await seedRoles();
+  const vendorDb = testEnv.authenticatedContext(VENDOR_UID).firestore();
+  const supplyDb = testEnv.authenticatedContext(SUPPLY_UID).firestore();
+  const leadId = "lead_audit_001";
+  const nowMinus1s = new Date(Date.now() - 1000);
+
+  await assertSucceeds(vendorDb.collection("ftl_leads").doc(leadId).set(newLeadPayload(leadId)));
+
+  // Vendor can append allowed audit_log for own lead creation
+  const vendorAuditRef = vendorDb.collection("audit_logs").doc("log_vendor_1");
+  await assertSucceeds(
+    vendorAuditRef.set({
+      actorUid: VENDOR_UID,
+      actorName: "Vendor Alpha",
+      actorRole: "CUSTOMER",
+      action: "FTL_LEAD_CREATED",
+      entityType: "FTL_LEAD",
+      entityRef: "TB-FTL-500101",
+      details: "Created FTL lead",
+      createdAt: nowMinus1s,
+    })
+  );
+  // Vendor cannot spoof staff audit action or read audit logs
+  await assertFails(
+    vendorDb.collection("audit_logs").doc("log_spoof").set({
+      actorUid: VENDOR_UID,
+      actorName: "Vendor Alpha",
+      actorRole: "CUSTOMER",
+      action: "RATE_APPROVED",
+      entityType: "FTL_RATE",
+      entityRef: "TB-FTL-500101",
+      details: "Spoofed approval",
+      createdAt: nowMinus1s,
+    })
+  );
+  await assertFails(vendorDb.collection("audit_logs").get());
+  await assertFails(vendorAuditRef.update({ details: "tampered" }));
+  await assertFails(vendorAuditRef.delete());
+
+  // Supply Team can append & read rate_history and audit_logs, never update/delete
+  const histRef = supplyDb.collection("ftl_leads").doc(leadId).collection("rate_history").doc("evt_1");
+  await assertSucceeds(
+    histRef.set({
+      leadId,
+      action: "RATE_ENTERED",
+      revisionNumber: 1,
+      previousStatus: "RATE_PENDING",
+      newStatus: "RATE_ENTERED",
+      amountSnapshot: 44500,
+      actorUid: SUPPLY_UID,
+      actorName: "Supply Lead",
+      actorRole: "SUPPLY_TEAM",
+      remarks: "Initial manual quote",
+      createdAt: nowMinus1s,
+    })
+  );
+  await assertSucceeds(supplyDb.collection("audit_logs").get());
+  await assertFails(histRef.update({ remarks: "rewritten" }));
+  await assertFails(histRef.delete());
+});
+

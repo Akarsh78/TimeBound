@@ -127,7 +127,8 @@ fun LocationPickerScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
     onOpenMapPicker: () -> Unit = {},
-    onLocationSelected: () -> Unit
+    onLocationSelected: () -> Unit,
+    isExtraStop: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -190,7 +191,16 @@ fun LocationPickerScreen(
         val matchedCity = findBestMatchingCity(finalItem.cityName, finalItem.subtitle, activeCities)
         val resolvedCity = matchedCity?.name ?: finalItem.cityName.ifBlank { finalItem.title }
         val resolvedState = matchedCity?.state ?: finalItem.stateName.ifBlank { "India" }
-        if (isLoading) {
+        if (isExtraStop) {
+            val stopAddress = when {
+                finalItem.subtitle.isNotBlank() && finalItem.subtitle.contains(finalItem.title, ignoreCase = true) ->
+                    finalItem.subtitle
+                finalItem.subtitle.isNotBlank() ->
+                    "${finalItem.title}, ${finalItem.subtitle}"
+                else -> "${finalItem.title}, $resolvedCity"
+            }
+            viewModel.addExtraStop(isLoading = isLoading, address = stopAddress)
+        } else if (isLoading) {
             viewModel.updateLoadingLocation(
                 label = finalItem.title,
                 fullAddress = finalItem.subtitle,
@@ -431,7 +441,12 @@ fun LocationPickerScreen(
                         )
                     }
                     Text(
-                        text = if (isLoading) "Loading Address (Source)" else "Unloading Address (Destination)",
+                        text = when {
+                            isExtraStop && isLoading -> "Add Extra Loading Stop"
+                            isExtraStop -> "Add Extra Unloading Stop"
+                            isLoading -> "Loading Address (Source)"
+                            else -> "Unloading Address (Destination)"
+                        },
                         style = MaterialTheme.typography.titleMedium.copy(
                             color = TimeboundTextPrimary,
                             fontWeight = FontWeight.SemiBold
@@ -483,7 +498,12 @@ fun LocationPickerScreen(
                         },
                         placeholder = {
                             Text(
-                                text = if (isLoading) "Enter your loading address" else "Enter your unloading address",
+                                text = when {
+                                    isExtraStop && isLoading -> "Search extra loading stop address"
+                                    isExtraStop -> "Search extra unloading stop address"
+                                    isLoading -> "Enter your loading address"
+                                    else -> "Enter your unloading address"
+                                },
                                 color = TimeboundTextMuted,
                                 style = MaterialTheme.typography.bodyLarge
                             )
@@ -587,7 +607,12 @@ fun LocationPickerScreen(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = if (isLoading) "Select pickup pin on map" else "Select delivery pin on map",
+                        text = when {
+                            isExtraStop && isLoading -> "Select loading stop pin on map"
+                            isExtraStop -> "Select unloading stop pin on map"
+                            isLoading -> "Select pickup pin on map"
+                            else -> "Select delivery pin on map"
+                        },
                         style = MaterialTheme.typography.titleSmall.copy(
                             color = TimeboundNavy,
                             fontWeight = FontWeight.SemiBold
@@ -597,8 +622,8 @@ fun LocationPickerScreen(
                 HorizontalDivider(thickness = 1.dp, color = TimeboundBorder)
             }
 
-            // "Use your current location" row matching uploaded reference
-            if (isLoading) {
+            // "Use your current location" row (available for main pickup and extra stops)
+            if (isLoading || isExtraStop) {
                 item(key = "use_current_location") {
                     Row(
                         modifier = Modifier

@@ -262,6 +262,30 @@ fun WelcomeRoleScreen(
                 onSecondaryClick = { onNavigateLogin(UserRole.SUPER_ADMIN) }
             )
 
+            Spacer(modifier = Modifier.height(14.dp))
+
+            RoleSelectionCard(
+                icon = Icons.Rounded.AdminPanelSettings,
+                iconBg = Color(0xFFFFF8E1),
+                iconTint = Color(0xFFB45309),
+                title = "Supply Team Desk",
+                subtitle = "Review FTL leads, enter manual freight rates & share approved quotes",
+                primaryButtonText = "Open Supply Desk",
+                secondaryButtonText = "Supply Login",
+                isLoading = loadingRole == UserRole.SUPPLY_TEAM,
+                tagPrefix = "supply",
+                onPrimaryClick = {
+                    scope.launch {
+                        loadingRole = UserRole.SUPPLY_TEAM
+                        viewModel.repository.loginDemoRole(UserRole.SUPPLY_TEAM)
+                            .onSuccess { onAuthenticated(UserRole.SUPPLY_TEAM) }
+                            .onFailure { viewModel.showMessage(it.message ?: "Login error") }
+                        loadingRole = null
+                    }
+                },
+                onSecondaryClick = { onNavigateLogin(UserRole.SUPPLY_TEAM) }
+            )
+
             Spacer(modifier = Modifier.height(20.dp))
 
             Surface(

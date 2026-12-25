@@ -49,7 +49,10 @@ fun InteractiveMapView(
     onMapTap: (Double, Double) -> Unit,
     onGoogleMapsReady: () -> Unit,
     onGoogleMapsError: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    extraStop: MapPoint? = null,
+    extraStopLabel: String = "+S",
+    extraStopIsLoading: Boolean = true
 ) {
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -59,6 +62,9 @@ fun InteractiveMapView(
     val latestDelivery by rememberUpdatedState(delivery)
     val latestUserLocation by rememberUpdatedState(userLocation)
     val latestRoutePoints by rememberUpdatedState(routePoints)
+    val latestExtraStop by rememberUpdatedState(extraStop)
+    val latestExtraStopLabel by rememberUpdatedState(extraStopLabel)
+    val latestExtraStopIsLoading by rememberUpdatedState(extraStopIsLoading)
     val latestOnMapTap by rememberUpdatedState(onMapTap)
     val latestOnGoogleReady by rememberUpdatedState(onGoogleMapsReady)
     val latestOnGoogleError by rememberUpdatedState(onGoogleMapsError)
@@ -70,7 +76,7 @@ fun InteractiveMapView(
         else buildOpenStreetMapHtml(isInteractive)
     }
 
-    LaunchedEffect(pageReady, pickup, delivery, userLocation, routePoints) {
+    LaunchedEffect(pageReady, pickup, delivery, userLocation, routePoints, extraStop, extraStopLabel, extraStopIsLoading) {
         val wv = webViewRef ?: return@LaunchedEffect
         if (pageReady) {
             pushMapStateToWebView(
@@ -79,6 +85,9 @@ fun InteractiveMapView(
                 delivery = delivery,
                 userLocation = userLocation,
                 routePoints = routePoints,
+                extraStop = extraStop,
+                extraStopLabel = extraStopLabel,
+                extraStopIsLoading = extraStopIsLoading,
                 forceFit = true
             )
         }
@@ -112,6 +121,9 @@ fun InteractiveMapView(
                                 delivery = latestDelivery,
                                 userLocation = latestUserLocation,
                                 routePoints = latestRoutePoints,
+                                extraStop = latestExtraStop,
+                                extraStopLabel = latestExtraStopLabel,
+                                extraStopIsLoading = latestExtraStopIsLoading,
                                 forceFit = true
                             )
                         }
@@ -136,6 +148,9 @@ fun InteractiveMapView(
                                         delivery = latestDelivery,
                                         userLocation = latestUserLocation,
                                         routePoints = latestRoutePoints,
+                                        extraStop = latestExtraStop,
+                                        extraStopLabel = latestExtraStopLabel,
+                                        extraStopIsLoading = latestExtraStopIsLoading,
                                         forceFit = true
                                     )
                                 }
@@ -182,12 +197,25 @@ private fun pushMapStateToWebView(
     delivery: MapPoint?,
     userLocation: MapPoint?,
     routePoints: List<MapPoint>,
+    extraStop: MapPoint?,
+    extraStopLabel: String,
+    extraStopIsLoading: Boolean,
     forceFit: Boolean
 ) {
     val payload = JSONObject().apply {
         put("pickup", pickup?.let { JSONObject().put("lat", it.lat).put("lng", it.lng) } ?: JSONObject.NULL)
         put("delivery", delivery?.let { JSONObject().put("lat", it.lat).put("lng", it.lng) } ?: JSONObject.NULL)
         put("user", userLocation?.let { JSONObject().put("lat", it.lat).put("lng", it.lng) } ?: JSONObject.NULL)
+        put(
+            "extraStop",
+            extraStop?.let {
+                JSONObject()
+                    .put("lat", it.lat)
+                    .put("lng", it.lng)
+                    .put("label", extraStopLabel)
+                    .put("isLoading", extraStopIsLoading)
+            } ?: JSONObject.NULL
+        )
         put(
             "route",
             JSONArray().apply {
@@ -219,6 +247,8 @@ private fun buildOpenStreetMapHtml(isInteractive: Boolean): String = """
     }
     .tb-pickup { background: #14A86B; }
     .tb-delivery { background: #D93048; }
+    .tb-extra-load { background: #0D9488; border: 3px dashed #FFFFFF; }
+    .tb-extra-unload { background: #E11D48; border: 3px dashed #FFFFFF; }
     .tb-user {
       width: 16px; height: 16px; border-radius: 50%;
       background: #1A87C9; border: 3px solid #fff;
@@ -239,6 +269,7 @@ private fun buildOpenStreetMapHtml(isInteractive: Boolean): String = """
 
     let pickupMarker = null;
     let deliveryMarker = null;
+    let extraStopMarker = null;
     let userMarker = null;
     let routeLine = null;
     let latestState = null;
@@ -270,6 +301,7 @@ private fun buildOpenStreetMapHtml(isInteractive: Boolean): String = """
       if (latestState) {
         if (latestState.pickup) pts.push([latestState.pickup.lat, latestState.pickup.lng]);
         if (latestState.delivery) pts.push([latestState.delivery.lat, latestState.delivery.lng]);
+        if (latestState.extraStop) pts.push([latestState.extraStop.lat, latestState.extraStop.lng]);
         if (latestState.route && latestState.route.length > 1) {
           latestState.route.forEach(p => pts.push(p));
         }
@@ -302,6 +334,15 @@ private fun buildOpenStreetMapHtml(isInteractive: Boolean): String = """
         }
       } else if (deliveryMarker) {
         map.removeLayer(deliveryMarker); deliveryMarker = null;
+      }
+
+      if (state.extraStop) {
+        const cls = state.extraStop.isLoading ? 'tb-extra-load' : 'tb-extra-unload';
+        const lbl = state.extraStop.label || '+S';
+        if (extraStopMarker) { map.removeLayer(extraStopMarker); }
+        extraStopMarker = L.marker([state.extraStop.lat, state.extraStop.lng], { icon: createPinIcon(lbl, cls) }).addTo(map);
+      } else if (extraStopMarker) {
+        map.removeLayer(extraStopMarker); extraStopMarker = null;
       }
 
       if (state.user) {
@@ -343,6 +384,7 @@ private fun buildGoogleMapsHtml(apiKey: String, isInteractive: Boolean): String 
     let map = null;
     let pickupMarker = null;
     let deliveryMarker = null;
+    let extraStopMarker = null;
     let userMarker = null;
     let routeLine = null;
     let latestState = null;
@@ -388,6 +430,7 @@ private fun buildGoogleMapsHtml(apiKey: String, isInteractive: Boolean): String 
       let count = 0;
       if (latestState.pickup) { bounds.extend(latestState.pickup); count++; }
       if (latestState.delivery) { bounds.extend(latestState.delivery); count++; }
+      if (latestState.extraStop) { bounds.extend({ lat: latestState.extraStop.lat, lng: latestState.extraStop.lng }); count++; }
       if (latestState.route && latestState.route.length > 1) {
         latestState.route.forEach(p => bounds.extend({ lat: p[0], lng: p[1] }));
         count += 2;
@@ -439,6 +482,24 @@ private fun buildGoogleMapsHtml(apiKey: String, isInteractive: Boolean): String 
         }
       } else if (deliveryMarker) {
         deliveryMarker.setMap(null); deliveryMarker = null;
+      }
+
+      if (state.extraStop) {
+        const stopColor = state.extraStop.isLoading ? '#0D9488' : '#E11D48';
+        const stopLabel = state.extraStop.label || '+S';
+        if (extraStopMarker) { extraStopMarker.setMap(null); }
+        extraStopMarker = new google.maps.Marker({
+          position: { lat: state.extraStop.lat, lng: state.extraStop.lng },
+          map: map,
+          label: { text: stopLabel, color: '#FFFFFF', fontWeight: 'bold', fontSize: '11px' },
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE, scale: 14,
+            fillColor: stopColor, fillOpacity: 1,
+            strokeColor: '#FFFFFF', strokeWeight: 3
+          }
+        });
+      } else if (extraStopMarker) {
+        extraStopMarker.setMap(null); extraStopMarker = null;
       }
 
       if (state.user) {

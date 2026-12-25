@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.AddressEntity
 import com.example.data.model.ApplicationStatus
 import com.example.data.model.ApplicationStatusHistoryEntity
@@ -12,6 +14,10 @@ import com.example.data.model.CityEntity
 import com.example.data.model.DocumentType
 import com.example.data.model.DriverApplicationEntity
 import com.example.data.model.DriverDetailsEntity
+import com.example.data.model.FtlLeadEntity
+import com.example.data.model.FtlRateEntryEntity
+import com.example.data.model.FtlRateHistoryEntity
+import com.example.data.model.FtlSettingsEntity
 import com.example.data.model.GoodsTypeEntity
 import com.example.data.model.IdentityDocumentEntity
 import com.example.data.model.NotificationEntity
@@ -38,9 +44,13 @@ import com.example.data.security.SecurityUtils
         NotificationEntity::class,
         AuditLogEntity::class,
         TripEntity::class,
-        AddressEntity::class
+        AddressEntity::class,
+        FtlSettingsEntity::class,
+        FtlLeadEntity::class,
+        FtlRateEntryEntity::class,
+        FtlRateHistoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class TimeboundDatabase : RoomDatabase() {
@@ -50,6 +60,125 @@ abstract class TimeboundDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: TimeboundDatabase? = null
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ftl_settings` (
+                        `id` INTEGER NOT NULL,
+                        `approvalRequired` INTEGER NOT NULL,
+                        `negotiationEnabled` INTEGER NOT NULL,
+                        `updatedByName` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ftl_leads` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `bookingRef` TEXT NOT NULL,
+                        `idempotencyKey` TEXT NOT NULL,
+                        `vendorUserId` INTEGER NOT NULL,
+                        `vendorName` TEXT NOT NULL,
+                        `vendorCompany` TEXT NOT NULL,
+                        `originCity` TEXT NOT NULL,
+                        `originAddress` TEXT NOT NULL,
+                        `destCity` TEXT NOT NULL,
+                        `destState` TEXT NOT NULL,
+                        `destAddress` TEXT NOT NULL,
+                        `extraLoadingStops` TEXT NOT NULL,
+                        `extraUnloadingStops` TEXT NOT NULL,
+                        `vehicleTypeName` TEXT NOT NULL,
+                        `goodsName` TEXT NOT NULL,
+                        `materialDescription` TEXT NOT NULL,
+                        `weightTons` REAL NOT NULL,
+                        `preferredLoadingDate` TEXT NOT NULL,
+                        `distanceKm` INTEGER NOT NULL,
+                        `leadStatus` TEXT NOT NULL,
+                        `rateStatus` TEXT NOT NULL,
+                        `activeRevisionNumber` INTEGER NOT NULL,
+                        `sharedRevisionNumber` INTEGER,
+                        `sharedFreightRate` REAL,
+                        `sharedAdditionalCharges` REAL,
+                        `sharedTotalAmount` REAL,
+                        `sharedVehicleType` TEXT,
+                        `sharedOrigin` TEXT,
+                        `sharedDestination` TEXT,
+                        `sharedValidUntil` TEXT,
+                        `sharedRemarks` TEXT,
+                        `sharedByName` TEXT,
+                        `sharedAt` INTEGER,
+                        `vendorResponseStatus` TEXT NOT NULL,
+                        `vendorResponseNote` TEXT NOT NULL,
+                        `vendorRespondedAt` INTEGER,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_ftl_leads_bookingRef` ON `ftl_leads` (`bookingRef`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_ftl_leads_idempotencyKey` ON `ftl_leads` (`idempotencyKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ftl_leads_vendorUserId` ON `ftl_leads` (`vendorUserId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ftl_leads_leadStatus` ON `ftl_leads` (`leadStatus`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ftl_leads_rateStatus` ON `ftl_leads` (`rateStatus`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ftl_rate_entries` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `leadId` INTEGER NOT NULL,
+                        `revisionNumber` INTEGER NOT NULL,
+                        `currentRevision` INTEGER NOT NULL,
+                        `proposedFreightRate` REAL NOT NULL,
+                        `additionalCharges` REAL NOT NULL,
+                        `totalAmount` REAL NOT NULL,
+                        `vehicleType` TEXT NOT NULL,
+                        `origin` TEXT NOT NULL,
+                        `destination` TEXT NOT NULL,
+                        `validUntil` TEXT NOT NULL,
+                        `quotationRemarks` TEXT NOT NULL,
+                        `internalNotes` TEXT NOT NULL,
+                        `rateStatus` TEXT NOT NULL,
+                        `enteredByName` TEXT NOT NULL,
+                        `enteredAt` INTEGER NOT NULL,
+                        `approvedByName` TEXT,
+                        `approvedAt` INTEGER,
+                        `approvalRemarks` TEXT,
+                        `sharedByName` TEXT,
+                        `sharedAt` INTEGER,
+                        `updatedAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`leadId`) REFERENCES `ftl_leads`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ftl_rate_entries_leadId` ON `ftl_rate_entries` (`leadId`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_ftl_rate_entries_leadId_revisionNumber` ON `ftl_rate_entries` (`leadId`, `revisionNumber`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ftl_rate_history` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `leadId` INTEGER NOT NULL,
+                        `action` TEXT NOT NULL,
+                        `revisionNumber` INTEGER NOT NULL,
+                        `previousStatus` TEXT NOT NULL,
+                        `newStatus` TEXT NOT NULL,
+                        `amountSnapshot` REAL,
+                        `actorName` TEXT NOT NULL,
+                        `actorRole` TEXT NOT NULL,
+                        `remarks` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`leadId`) REFERENCES `ftl_leads`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ftl_rate_history_leadId` ON `ftl_rate_history` (`leadId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ftl_rate_history_createdAt` ON `ftl_rate_history` (`createdAt`)")
+            }
+        }
+
         fun getInstance(context: Context): TimeboundDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -57,7 +186,7 @@ abstract class TimeboundDatabase : RoomDatabase() {
                     TimeboundDatabase::class.java,
                     "timebound_logistics.db"
                 )
-                    .fallbackToDestructiveMigration(true)
+                    .addMigrations(MIGRATION_2_3)
                     .build()
                 INSTANCE = instance
                 instance
@@ -66,6 +195,33 @@ abstract class TimeboundDatabase : RoomDatabase() {
 
         suspend fun seedIfEmpty(db: TimeboundDatabase) {
             val dao = db.dao()
+            if (dao.getFtlSettings() == null) {
+                dao.upsertFtlSettings(
+                    FtlSettingsEntity(
+                        id = 1,
+                        approvalRequired = true,
+                        negotiationEnabled = true,
+                        updatedByName = "System"
+                    )
+                )
+            }
+            // Ensure local Supply Team role account exists on upgraded v2 DBs too
+            if (dao.getUserByEmail("supply@timebound.in") == null && dao.countCities() > 0) {
+                val supplySalt = SecurityUtils.generateSalt()
+                dao.insertUser(
+                    UserEntity(
+                        fullName = "Supply Team Desk",
+                        mobileNumber = "9999000022",
+                        email = "supply@timebound.in",
+                        passwordHash = SecurityUtils.hashPassword("Supply@123", supplySalt),
+                        passwordSalt = supplySalt,
+                        role = UserRole.SUPPLY_TEAM,
+                        isMobileVerified = true,
+                        isEmailVerified = true,
+                        kycCompleted = true
+                    )
+                )
+            }
             if (dao.countCities() > 0) return
 
             // Seed Operating Cities matching uploaded layout tabs & North/Pan-India lanes
@@ -255,6 +411,21 @@ abstract class TimeboundDatabase : RoomDatabase() {
                 )
             )
 
+            val supplySalt = SecurityUtils.generateSalt()
+            dao.insertUser(
+                UserEntity(
+                    fullName = "Supply Team Desk",
+                    mobileNumber = "9999000022",
+                    email = "supply@timebound.in",
+                    passwordHash = SecurityUtils.hashPassword("Supply@123", supplySalt),
+                    passwordSalt = supplySalt,
+                    role = UserRole.SUPPLY_TEAM,
+                    isMobileVerified = true,
+                    isEmailVerified = true,
+                    kycCompleted = true
+                )
+            )
+
             // Seed customer addresses matching uploaded layout
             dao.insertAddress(
                 AddressEntity(
@@ -277,10 +448,10 @@ abstract class TimeboundDatabase : RoomDatabase() {
                 )
             )
 
-            // Seed one sample trip
+            // Seed one sample Part Load trip (zero dummy FTL leads or hardcoded FTL rates)
             dao.insertTrip(
                 TripEntity(
-                    bookingRef = "TB-FTL-894210",
+                    bookingRef = "TB-PTL-894210",
                     userId = customerId,
                     originCity = "Gautam Buddha Nagar",
                     originAddress = "C-50, Sector 6, Noida",
@@ -289,11 +460,11 @@ abstract class TimeboundDatabase : RoomDatabase() {
                     vehicleTypeName = "Container • 32ft",
                     truckImageKey = "container",
                     goodsName = "Electronics & Appliances",
-                    loadType = "Full Truck",
+                    loadType = "Part Load",
                     distanceKm = 520,
-                    estimatedFare = 37600.0,
-                    estimatedFareMin = 35700.0,
-                    estimatedFareMax = 42100.0,
+                    estimatedFare = 15800.0,
+                    estimatedFareMin = 15000.0,
+                    estimatedFareMax = 17700.0,
                     status = "In Transit"
                 )
             )

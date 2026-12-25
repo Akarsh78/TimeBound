@@ -287,15 +287,27 @@ class TimeboundQaSuiteTest {
         )
         repo.saveVehicleType(vehicle.copy(isActive = true), "Admin")
 
-        // Caller tries to tamper estimatedFare down to 1.0 -> repo MUST recompute from DB rate!
-        val ref = repo.createTripBooking(
+        // Full Truck ignores caller-supplied fare and MUST create Rate Pending FTL lead (zero auto-pricing)
+        val ftlRef = repo.createTripBooking(
             customer.id, "Noida", "Sector 6", "Lucknow", "UP",
             vehicle, allowed, "Full Truck", 500, 1.0
         ).getOrThrow()
-        val storedTrip = repo.observeTrips(customer.id).first().first { it.bookingRef == ref }
-        val expectedRaw = vehicle.minimumFare + (500 * vehicle.perKmRate) + vehicle.additionalCharges
-        val expectedAuthoritative = (Math.round(expectedRaw / 100.0) * 100).toDouble()
-        assertEquals(expectedAuthoritative, storedTrip.estimatedFare, 0.01)
+        val storedFtlTrip = repo.observeTrips(customer.id).first().first { it.bookingRef == ftlRef }
+        assertEquals(0.0, storedFtlTrip.estimatedFare, 0.001)
+        assertEquals("Rate Pending", storedFtlTrip.status)
+        val createdLead = db.dao().getFtlLeadByBookingRef(ftlRef)
+        assertNotNull(createdLead)
+        assertEquals("RATE_PENDING", createdLead!!.rateStatus)
+
+        // Part Load recomputes indicative fare from authoritative DB rate (tampered 1.0 ignored)
+        val ptlRef = repo.createTripBooking(
+            customer.id, "Noida", "Sector 6", "Lucknow", "UP",
+            vehicle, allowed, "Part Load", 500, 1.0
+        ).getOrThrow()
+        val storedPtlTrip = repo.observeTrips(customer.id).first().first { it.bookingRef == ptlRef }
+        val expectedPartRaw = (vehicle.minimumFare + (500 * vehicle.perKmRate) + vehicle.additionalCharges) * 0.42
+        val expectedPartRounded = (Math.round(expectedPartRaw / 100.0) * 100).toDouble()
+        assertEquals(expectedPartRounded, storedPtlTrip.estimatedFare, 0.01)
     }
 
     // --- 5. Driver Onboarding, Ownership & Admin Status Workflow Tests ---
@@ -504,18 +516,24 @@ class TimeboundQaSuiteTest {
         val baseTrip = trips.first { it.bookingRef == baseRef }
         val multiTrip = trips.first { it.bookingRef == multiStopRef }
 
-        assertTrue(multiTrip.estimatedFare > baseTrip.estimatedFare)
-        assertTrue(multiTrip.estimatedFareMin < multiTrip.estimatedFare)
-        assertTrue(multiTrip.estimatedFareMax > multiTrip.estimatedFare)
+        // Full Truck leads never auto-calculate freight rates; stops persist on both trip and FTL lead
+        assertEquals(0.0, baseTrip.estimatedFare, 0.001)
+        assertEquals(0.0, multiTrip.estimatedFare, 0.001)
+        assertEquals("Rate Pending", baseTrip.status)
+        assertEquals("Rate Pending", multiTrip.status)
         assertTrue(multiTrip.extraLoadingStops.contains("Sector 62 Warehouse, Noida"))
         assertTrue(multiTrip.extraLoadingStops.contains("Okhla Phase 2, Delhi"))
         assertTrue(multiTrip.extraUnloadingStops.contains("Kanpur Industrial Area"))
 
-        // Verify range helper guarantees min < max
+        val multiLead = db.dao().getFtlLeadByBookingRef(multiStopRef)!!
+        assertTrue(multiLead.extraLoadingStops.contains("Sector 62 Warehouse, Noida"))
+        assertTrue(multiLead.extraUnloadingStops.contains("Kanpur Industrial Area"))
+
+        // Verify range helper guarantees min < max (still used by Part Load)
         val (minR, maxR) = repo.calculateFareRange(37600.0)
         assertTrue(minR < 37600.0 && 37600.0 < maxR)
 
-        // Part load ignores extra stops surcharge
+        // Part load ignores extra stops
         val partLoadRef = repo.createTripBooking(
             customer.id, "Noida", "Sector 6", "Lucknow", "UP",
             vehicle, allowed, "Part Load", 500, 1000.0,
@@ -525,5 +543,6 @@ class TimeboundQaSuiteTest {
         val partTrip = repo.observeTrips(customer.id).first().first { it.bookingRef == partLoadRef }
         assertTrue(partTrip.extraLoadingStops.isEmpty())
         assertTrue(partTrip.extraUnloadingStops.isEmpty())
+        assertTrue(partTrip.estimatedFare > 0.0)
     }
 }

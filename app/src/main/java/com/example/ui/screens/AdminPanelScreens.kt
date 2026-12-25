@@ -29,6 +29,8 @@ import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.LocationCity
+import androidx.compose.material.icons.rounded.RequestQuote
+import androidx.compose.material.icons.rounded.SupervisorAccount
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,7 +64,9 @@ import com.example.data.model.ApplicationStatus
 import com.example.data.model.CityEntity
 import com.example.data.model.DriverApplicationSummary
 import com.example.data.model.GoodsTypeEntity
+import com.example.data.model.UserRole
 import com.example.data.model.VehicleTypeEntity
+import com.example.firebase.FtlRateRepository
 import com.example.ui.MainViewModel
 import com.example.ui.components.TimeboundLogo
 import com.example.ui.screens.admin.AdminAuditLogsTab
@@ -73,7 +77,9 @@ import com.example.ui.screens.admin.AdminOverviewTab
 import com.example.ui.screens.admin.AdminVehiclesTab
 import com.example.ui.screens.admin.CityEditorDialog
 import com.example.ui.screens.admin.DriverReviewDialog
+import com.example.ui.screens.admin.FtlLeadsDashboardTab
 import com.example.ui.screens.admin.GoodsEditorDialog
+import com.example.ui.screens.admin.TeamRolesTab
 import com.example.ui.screens.admin.VehicleEditorDialog
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.TimeboundBlue
@@ -104,7 +110,8 @@ private data class AdminNavSection(
 @Composable
 fun AdminPanelScreen(
     viewModel: MainViewModel,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    ftlRateRepository: FtlRateRepository? = null
 ) {
     val scope = rememberCoroutineScope()
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
@@ -114,28 +121,44 @@ fun AdminPanelScreen(
     val goods by viewModel.allGoodsTypes.collectAsStateWithLifecycle()
     val logs by viewModel.auditLogs.collectAsStateWithLifecycle()
     val allTrips by viewModel.allTrips.collectAsStateWithLifecycle()
+    val ftlMetrics by viewModel.ftlDashboardMetrics.collectAsStateWithLifecycle()
+
+    val actorRole = user?.role ?: UserRole.SUPER_ADMIN
+    val isApprover = UserRole.isApprover(actorRole)
+    val adminName = user?.fullName ?: "Operations Lead"
+    val pendingKycCount = apps.count {
+        it.application.status in setOf(ApplicationStatus.PENDING, ApplicationStatus.UNDER_REVIEW)
+    }
+    val ftlBadgeCount = ftlMetrics.awaitingRates + ftlMetrics.pendingApproval
+
+    val sections = remember(pendingKycCount, ftlBadgeCount, actorRole) {
+        if (actorRole == UserRole.SUPPLY_TEAM) {
+            listOf(
+                AdminNavSection(0, "FTL Leads", Icons.Rounded.RequestQuote, ftlBadgeCount),
+                AdminNavSection(1, "Overview", Icons.Rounded.Dashboard),
+                AdminNavSection(2, "Audit Logs", Icons.Rounded.History)
+            )
+        } else {
+            buildList {
+                add(AdminNavSection(0, "FTL Leads", Icons.Rounded.RequestQuote, ftlBadgeCount))
+                add(AdminNavSection(1, "Overview", Icons.Rounded.Dashboard))
+                add(AdminNavSection(2, "Driver KYC", Icons.Rounded.VerifiedUser, pendingKycCount))
+                add(AdminNavSection(3, "Cities", Icons.Rounded.LocationCity))
+                add(AdminNavSection(4, "Vehicles", Icons.Rounded.LocalShipping))
+                add(AdminNavSection(5, "Goods", Icons.Rounded.Category))
+                if (isApprover) {
+                    add(AdminNavSection(6, "Team Roles", Icons.Rounded.SupervisorAccount))
+                }
+                add(AdminNavSection(7, "Audit Logs", Icons.Rounded.History))
+            }
+        }
+    }
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var reviewApp by remember { mutableStateOf<DriverApplicationSummary?>(null) }
     var editingCity by remember { mutableStateOf<CityEntity?>(null) }
     var editingVehicle by remember { mutableStateOf<VehicleTypeEntity?>(null) }
     var editingGoods by remember { mutableStateOf<GoodsTypeEntity?>(null) }
-
-    val adminName = user?.fullName ?: "Operations Lead"
-    val pendingKycCount = apps.count {
-        it.application.status in setOf(ApplicationStatus.PENDING, ApplicationStatus.UNDER_REVIEW)
-    }
-
-    val sections = remember(pendingKycCount) {
-        listOf(
-            AdminNavSection(0, "Overview", Icons.Rounded.Dashboard),
-            AdminNavSection(1, "Driver KYC", Icons.Rounded.VerifiedUser, pendingKycCount),
-            AdminNavSection(2, "Cities", Icons.Rounded.LocationCity),
-            AdminNavSection(3, "Vehicles", Icons.Rounded.LocalShipping),
-            AdminNavSection(4, "Goods", Icons.Rounded.Category),
-            AdminNavSection(5, "Audit Logs", Icons.Rounded.History)
-        )
-    }
 
     val openNewCity = { editingCity = CityEntity(name = "", state = "", distanceFromHubKm = 550, isActive = true) }
     val openNewVehicle = {
@@ -171,7 +194,13 @@ fun AdminPanelScreen(
 
         val sectionBody: @Composable () -> Unit = {
             when (selectedTab) {
-                0 -> AdminOverviewTab(
+                0 -> FtlLeadsDashboardTab(
+                    viewModel = viewModel,
+                    actorName = adminName,
+                    actorRole = actorRole,
+                    isWide = isWide
+                )
+                1 -> AdminOverviewTab(
                     cities = cities,
                     vehicles = vehicles,
                     goods = goods,
@@ -184,14 +213,18 @@ fun AdminPanelScreen(
                     onQuickAddVehicle = openNewVehicle,
                     onQuickAddGoods = openNewGoods
                 )
-                1 -> AdminDriversKycTab(
-                    apps = apps,
-                    isWide = isWide,
-                    adminName = adminName,
-                    viewModel = viewModel,
-                    onOpenModalReview = { reviewApp = it }
-                )
-                2 -> AdminCitiesTab(
+                2 -> if (actorRole == UserRole.SUPPLY_TEAM) {
+                    AdminAuditLogsTab(logs = logs)
+                } else {
+                    AdminDriversKycTab(
+                        apps = apps,
+                        isWide = isWide,
+                        adminName = adminName,
+                        viewModel = viewModel,
+                        onOpenModalReview = { reviewApp = it }
+                    )
+                }
+                3 -> AdminCitiesTab(
                     cities = cities,
                     isWide = isWide,
                     onEdit = { editingCity = it },
@@ -202,7 +235,7 @@ fun AdminPanelScreen(
                         }
                     }
                 )
-                3 -> AdminVehiclesTab(
+                4 -> AdminVehiclesTab(
                     vehicles = vehicles,
                     isWide = isWide,
                     onEdit = { editingVehicle = it },
@@ -213,7 +246,7 @@ fun AdminPanelScreen(
                         }
                     }
                 )
-                4 -> AdminGoodsTab(
+                5 -> AdminGoodsTab(
                     goodsList = goods,
                     isWide = isWide,
                     onEdit = { editingGoods = it },
@@ -229,6 +262,7 @@ fun AdminPanelScreen(
                         }
                     }
                 )
+                6 -> TeamRolesTab(viewModel = viewModel, ftlRateRepository = ftlRateRepository)
                 else -> AdminAuditLogsTab(logs = logs)
             }
         }
@@ -258,7 +292,7 @@ fun AdminPanelScreen(
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "ADMIN CONSOLE",
+                        text = if (actorRole == UserRole.SUPPLY_TEAM) "SUPPLY TEAM DESK" else "ADMIN CONSOLE",
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = TimeboundSkyBanner,
                             fontFamily = JetBrainsMono,
@@ -370,25 +404,25 @@ fun AdminPanelScreen(
                         ) {
                             Column {
                                 Text(
-                                    sections[selectedTab].label,
+                                    sections.firstOrNull { it.index == selectedTab }?.label ?: "FTL Leads",
                                     style = MaterialTheme.typography.headlineSmall.copy(color = TimeboundInk, fontWeight = FontWeight.Bold)
                                 )
                                 Text(
-                                    "${cities.count { it.isActive }} active cities • ${vehicles.count { it.isActive }} trucks • $pendingKycCount pending KYC",
+                                    "${ftlMetrics.awaitingRates} awaiting rates • ${ftlMetrics.pendingApproval} pending approval • $pendingKycCount pending KYC",
                                     style = MaterialTheme.typography.bodySmall.copy(color = TimeboundTextSecondary)
                                 )
                             }
-                            if (selectedTab in 2..4) {
+                            if (actorRole != UserRole.SUPPLY_TEAM && selectedTab in 3..5) {
                                 val ctaLabel = when (selectedTab) {
-                                    2 -> "Add City"
-                                    3 -> "Add Vehicle"
+                                    3 -> "Add City"
+                                    4 -> "Add Vehicle"
                                     else -> "Add Goods Category"
                                 }
                                 Button(
                                     onClick = {
                                         when (selectedTab) {
-                                            2 -> openNewCity()
-                                            3 -> openNewVehicle()
+                                            3 -> openNewCity()
+                                            4 -> openNewVehicle()
                                             else -> openNewGoods()
                                         }
                                     },
@@ -413,12 +447,12 @@ fun AdminPanelScreen(
             Scaffold(
                 containerColor = TimeboundCanvas,
                 floatingActionButton = {
-                    if (selectedTab in 2..4) {
+                    if (actorRole != UserRole.SUPPLY_TEAM && selectedTab in 3..5) {
                         FloatingActionButton(
                             onClick = {
                                 when (selectedTab) {
-                                    2 -> openNewCity()
-                                    3 -> openNewVehicle()
+                                    3 -> openNewCity()
+                                    4 -> openNewVehicle()
                                     else -> openNewGoods()
                                 }
                             },
@@ -451,7 +485,7 @@ fun AdminPanelScreen(
                                     Spacer(Modifier.width(10.dp))
                                     Surface(shape = RoundedCornerShape(6.dp), color = TimeboundNavy) {
                                         Text(
-                                            "ADMIN",
+                                            if (actorRole == UserRole.SUPPLY_TEAM) "SUPPLY" else "ADMIN",
                                             style = MaterialTheme.typography.labelSmall.copy(color = Color.White, fontWeight = FontWeight.Bold),
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                         )
@@ -468,14 +502,15 @@ fun AdminPanelScreen(
                                     .padding(horizontal = 16.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                CompactKpiPill("Pending", pendingKycCount.toString(), Modifier.weight(1f))
-                                CompactKpiPill("Cities", cities.count { it.isActive }.toString(), Modifier.weight(1f))
-                                CompactKpiPill("Vehicles", vehicles.count { it.isActive }.toString(), Modifier.weight(1f))
-                                CompactKpiPill("Trips", allTrips.size.toString(), Modifier.weight(1f))
+                                CompactKpiPill("Await Rate", ftlMetrics.awaitingRates.toString(), Modifier.weight(1f))
+                                CompactKpiPill("Approval", ftlMetrics.pendingApproval.toString(), Modifier.weight(1f))
+                                CompactKpiPill("Shared", ftlMetrics.quotationsShared.toString(), Modifier.weight(1f))
+                                CompactKpiPill("Confirmed", ftlMetrics.confirmedOrders.toString(), Modifier.weight(1f))
                             }
 
+                            val activePos = sections.indexOfFirst { it.index == selectedTab }.coerceAtLeast(0)
                             ScrollableTabRow(
-                                selectedTabIndex = selectedTab,
+                                selectedTabIndex = activePos,
                                 containerColor = TimeboundWhite,
                                 contentColor = TimeboundBlueDeep,
                                 edgePadding = 12.dp

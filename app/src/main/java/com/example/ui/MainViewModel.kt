@@ -7,6 +7,12 @@ import com.example.data.model.AddressEntity
 import com.example.data.model.AuditLogEntity
 import com.example.data.model.CityEntity
 import com.example.data.model.DriverApplicationSummary
+import com.example.data.model.FtlDashboardMetrics
+import com.example.data.model.FtlLeadEntity
+import com.example.data.model.FtlRateEntryEntity
+import com.example.data.model.FtlRateHistoryEntity
+import com.example.data.model.FtlSettingsEntity
+import com.example.data.model.FtlVendorLeadView
 import com.example.data.model.GoodsTypeEntity
 import com.example.data.model.NotificationEntity
 import com.example.data.model.TripEntity
@@ -14,6 +20,7 @@ import com.example.data.model.UserEntity
 import com.example.data.model.VehicleTypeEntity
 import com.example.data.repository.SessionState
 import com.example.data.repository.TimeboundRepository
+import kotlinx.coroutines.flow.Flow
 import com.example.data.security.SavedDocumentFile
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,6 +107,27 @@ class MainViewModel(val repository: TimeboundRepository) : ViewModel() {
 
     val auditLogs: StateFlow<List<AuditLogEntity>> = repository.auditLogs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // --- Manual FTL Rate Management Streams ---
+    val allFtlLeads: StateFlow<List<FtlLeadEntity>> = repository.ftlEngine.allLeads
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val myFtlLeads: StateFlow<List<FtlVendorLeadView>> = session.flatMapLatest { state ->
+        val uid = state.userId
+        if (uid == null) flowOf(emptyList()) else repository.ftlEngine.observeVendorLeads(uid)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val ftlSettings: StateFlow<FtlSettingsEntity> = repository.ftlEngine.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FtlSettingsEntity())
+
+    val ftlDashboardMetrics: StateFlow<FtlDashboardMetrics> = repository.ftlEngine.dashboardMetrics
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FtlDashboardMetrics())
+
+    fun observeRateEntries(leadId: Long): Flow<List<FtlRateEntryEntity>> =
+        repository.ftlEngine.observeRateEntriesForLead(leadId)
+
+    fun observeRateHistory(leadId: Long): Flow<List<FtlRateHistoryEntity>> =
+        repository.ftlEngine.observeRateHistoryForLead(leadId)
 
     private val _driverDraft = MutableStateFlow(DriverDraftState())
     val driverDraft: StateFlow<DriverDraftState> = _driverDraft.asStateFlow()

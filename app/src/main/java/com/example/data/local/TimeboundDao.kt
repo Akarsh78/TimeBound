@@ -11,6 +11,10 @@ import com.example.data.model.AuditLogEntity
 import com.example.data.model.CityEntity
 import com.example.data.model.DriverApplicationEntity
 import com.example.data.model.DriverDetailsEntity
+import com.example.data.model.FtlLeadEntity
+import com.example.data.model.FtlRateEntryEntity
+import com.example.data.model.FtlRateHistoryEntity
+import com.example.data.model.FtlSettingsEntity
 import com.example.data.model.GoodsTypeEntity
 import com.example.data.model.IdentityDocumentEntity
 import com.example.data.model.NotificationEntity
@@ -203,4 +207,72 @@ interface TimeboundDao {
 
     @Query("DELETE FROM addresses WHERE id = :id")
     suspend fun deleteAddressById(id: Long)
+
+    // --- Trip lookup/update for FTL quote sync ---
+    @Query("SELECT * FROM trips WHERE bookingRef = :bookingRef LIMIT 1")
+    suspend fun getTripByBookingRef(bookingRef: String): TripEntity?
+
+    @Update
+    suspend fun updateTrip(trip: TripEntity)
+
+    // --- FTL Rate Settings ---
+    @Query("SELECT * FROM ftl_settings WHERE id = 1 LIMIT 1")
+    fun observeFtlSettings(): Flow<FtlSettingsEntity?>
+
+    @Query("SELECT * FROM ftl_settings WHERE id = 1 LIMIT 1")
+    suspend fun getFtlSettings(): FtlSettingsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFtlSettings(settings: FtlSettingsEntity)
+
+    // --- FTL Leads ---
+    @Query("SELECT * FROM ftl_leads ORDER BY updatedAt DESC")
+    fun observeAllFtlLeads(): Flow<List<FtlLeadEntity>>
+
+    @Query("SELECT * FROM ftl_leads WHERE vendorUserId = :vendorUserId ORDER BY updatedAt DESC")
+    fun observeFtlLeadsForVendor(vendorUserId: Long): Flow<List<FtlLeadEntity>>
+
+    @Query("SELECT * FROM ftl_leads WHERE id = :leadId LIMIT 1")
+    suspend fun getFtlLeadById(leadId: Long): FtlLeadEntity?
+
+    @Query("SELECT * FROM ftl_leads WHERE idempotencyKey = :idempotencyKey LIMIT 1")
+    suspend fun getFtlLeadByIdempotencyKey(idempotencyKey: String): FtlLeadEntity?
+
+    @Query("SELECT * FROM ftl_leads WHERE bookingRef = :bookingRef LIMIT 1")
+    suspend fun getFtlLeadByBookingRef(bookingRef: String): FtlLeadEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertFtlLead(lead: FtlLeadEntity): Long
+
+    @Update
+    suspend fun updateFtlLead(lead: FtlLeadEntity)
+
+    // --- FTL Manual Rate Revisions (Internal Only) ---
+    @Query("SELECT * FROM ftl_rate_entries WHERE leadId = :leadId ORDER BY revisionNumber DESC")
+    fun observeRateEntriesForLead(leadId: Long): Flow<List<FtlRateEntryEntity>>
+
+    @Query("SELECT * FROM ftl_rate_entries WHERE leadId = :leadId ORDER BY revisionNumber DESC")
+    suspend fun getRateEntriesForLead(leadId: Long): List<FtlRateEntryEntity>
+
+    @Query("SELECT * FROM ftl_rate_entries WHERE leadId = :leadId AND currentRevision = 1 LIMIT 1")
+    suspend fun getCurrentRateEntryForLead(leadId: Long): FtlRateEntryEntity?
+
+    @Query("SELECT * FROM ftl_rate_entries WHERE id = :rateId LIMIT 1")
+    suspend fun getRateEntryById(rateId: Long): FtlRateEntryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertRateEntry(entry: FtlRateEntryEntity): Long
+
+    @Update
+    suspend fun updateRateEntry(entry: FtlRateEntryEntity)
+
+    // --- FTL Rate Revision & Audit History (Append-Only) ---
+    @Query("SELECT * FROM ftl_rate_history WHERE leadId = :leadId ORDER BY createdAt DESC, id DESC")
+    fun observeRateHistoryForLead(leadId: Long): Flow<List<FtlRateHistoryEntity>>
+
+    @Query("SELECT * FROM ftl_rate_history WHERE leadId = :leadId ORDER BY createdAt DESC, id DESC")
+    suspend fun getRateHistoryForLead(leadId: Long): List<FtlRateHistoryEntity>
+
+    @Insert
+    suspend fun insertRateHistory(event: FtlRateHistoryEntity)
 }

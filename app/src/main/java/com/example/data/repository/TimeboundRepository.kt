@@ -98,10 +98,12 @@ class DevelopmentOtpProvider(
 }
 
 class TimeboundRepository(
-    private val dao: TimeboundDao,
+    val dao: TimeboundDao,
     val sessionManager: SessionManager,
     val otpProvider: OtpProvider = DevelopmentOtpProvider()
 ) {
+    val ftlEngine = FtlLocalRateEngine(dao)
+
     companion object {
         const val EXTRA_STOP_SURCHARGE = 800.0
     }
@@ -221,6 +223,7 @@ class TimeboundRepository(
         val mobile = when (role) {
             UserRole.CUSTOMER -> "9876543210"
             UserRole.DRIVER -> "9811223344"
+            UserRole.SUPPLY_TEAM -> "9999000022"
             else -> "9999000011"
         }
         val user = dao.getUserByMobile(mobile)
@@ -834,7 +837,12 @@ class TimeboundRepository(
         distanceKm: Int,
         estimatedFare: Double,
         extraLoadingStops: List<String> = emptyList(),
-        extraUnloadingStops: List<String> = emptyList()
+        extraUnloadingStops: List<String> = emptyList(),
+        destAddress: String = "",
+        materialDescription: String = "",
+        weightTons: Double = 0.0,
+        preferredLoadingDate: String = "",
+        idempotencyKey: String? = null
     ): Result<String> {
         if (originCity.isBlank() || originAddress.isBlank() || destCity.isBlank()) {
             return Result.failure(IllegalArgumentException("Pickup city, pickup address, and destination city are required."))
@@ -856,22 +864,72 @@ class TimeboundRepository(
         if (dbGoods.isRestricted) {
             return Result.failure(IllegalArgumentException("Restricted goods cannot be booked."))
         }
-        val cleanLoadingStops = if (loadType == "Full Truck") {
+        val isFullTruck = loadType == "Full Truck"
+        val cleanLoadingStops = if (isFullTruck) {
             extraLoadingStops.map { it.trim() }.filter { it.isNotEmpty() }.take(5)
         } else {
             emptyList()
         }
-        val cleanUnloadingStops = if (loadType == "Full Truck") {
+        val cleanUnloadingStops = if (isFullTruck) {
             extraUnloadingStops.map { it.trim() }.filter { it.isNotEmpty() }.take(5)
         } else {
             emptyList()
         }
-        val extraStopsCount = cleanLoadingStops.size + cleanUnloadingStops.size
-        val stopsCharge = extraStopsCount * EXTRA_STOP_SURCHARGE
 
-        // Always recompute fare from trusted DB pricing rather than trusting caller-supplied amount
-        val rawFare = dbVehicle.minimumFare + (distanceKm * dbVehicle.perKmRate) + dbVehicle.additionalCharges + stopsCharge
-        val adjustedFare = if (loadType == "Part Load") rawFare * 0.42 else rawFare
+        if (isFullTruck) {
+            // FTL Manual Rate Management: NEVER auto-calculate or finalize freight rate!
+            val safeKey = idempotencyKey?.trim()?.takeIf { it.length >= 6 }
+                ?: "ftl_${userId}_${java.util.UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val existingLead = dao.getFtlLeadByIdempotencyKey(safeKey)
+            if (existingLead != null) {
+                return Result.success(existingLead.bookingRef)
+            }
+            val ref = SecurityUtils.generateBookingReference()
+            dao.insertTrip(
+                TripEntity(
+                    bookingRef = ref,
+                    userId = userId,
+                    originCity = originCity.trim(),
+                    originAddress = originAddress.trim(),
+                    destCity = destCity.trim(),
+                    destState = destState.trim(),
+                    vehicleTypeName = dbVehicle.name,
+                    truckImageKey = dbVehicle.imageKey,
+                    goodsName = dbGoods.name,
+                    loadType = loadType,
+                    distanceKm = distanceKm,
+                    estimatedFare = 0.0,
+                    estimatedFareMin = 0.0,
+                    estimatedFareMax = 0.0,
+                    extraLoadingStops = encodeStopList(cleanLoadingStops),
+                    extraUnloadingStops = encodeStopList(cleanUnloadingStops),
+                    status = "Rate Pending"
+                )
+            )
+            ftlEngine.createFtlLead(
+                bookingRef = ref,
+                idempotencyKey = safeKey,
+                vendorUserId = userId,
+                originCity = originCity,
+                originAddress = originAddress,
+                destCity = destCity,
+                destState = destState,
+                destAddress = destAddress,
+                extraLoadingStops = cleanLoadingStops,
+                extraUnloadingStops = cleanUnloadingStops,
+                vehicleTypeName = dbVehicle.name,
+                goodsName = dbGoods.name,
+                materialDescription = materialDescription,
+                weightTons = weightTons,
+                preferredLoadingDate = preferredLoadingDate,
+                distanceKm = distanceKm
+            ).getOrThrow()
+            return Result.success(ref)
+        }
+
+        // Part Load keeps indicative DB-configured estimates
+        val rawFare = dbVehicle.minimumFare + (distanceKm * dbVehicle.perKmRate) + dbVehicle.additionalCharges
+        val adjustedFare = rawFare * 0.42
         val authoritativeFare = ((adjustedFare / 100.0).roundToInt() * 100).toDouble()
         val (minFare, maxFare) = calculateFareRange(authoritativeFare)
 
@@ -892,8 +950,8 @@ class TimeboundRepository(
                 estimatedFare = authoritativeFare,
                 estimatedFareMin = minFare,
                 estimatedFareMax = maxFare,
-                extraLoadingStops = encodeStopList(cleanLoadingStops),
-                extraUnloadingStops = encodeStopList(cleanUnloadingStops),
+                extraLoadingStops = "",
+                extraUnloadingStops = "",
                 status = "Confirmed"
             )
         )

@@ -7,7 +7,7 @@
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID owning this profile." },
         "displayName": { "type": "string", "description": "Display name." },
-        "role": { "type": "string", "enum": ["CUSTOMER", "DRIVER", "SUPER_ADMIN"] },
+        "role": { "type": "string", "enum": ["CUSTOMER", "DRIVER", "SUPPLY_TEAM", "OPERATIONS", "ADMIN", "SUPER_ADMIN", "OWNER"] },
         "companyName": { "type": "string", "description": "Optional business name." },
         "kycDone": { "type": "boolean", "description": "Business KYC completion flag." },
         "walletBalance": { "type": "number", "description": "Wallet balance in INR." },
@@ -15,6 +15,150 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "RoleAssignment": {
+      "title": "RoleAssignment",
+      "description": "Trusted RBAC role document managed strictly by Owner/Admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "SUPER_ADMIN", "ADMIN", "SUPPLY_TEAM", "OPERATIONS", "DRIVER", "CUSTOMER"] },
+        "active": { "type": "boolean" },
+        "assignedByUid": { "type": "string" },
+        "assignedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "active", "assignedByUid", "createdAt", "updatedAt"]
+    },
+    "FtlRateSettings": {
+      "title": "FtlRateSettings",
+      "description": "Central company configuration controlling FTL manual rate approval and vendor negotiation.",
+      "type": "object",
+      "properties": {
+        "approvalRequired": { "type": "boolean" },
+        "negotiationEnabled": { "type": "boolean" },
+        "updatedByUid": { "type": "string" },
+        "updatedByName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["approvalRequired", "negotiationEnabled", "updatedAt"]
+    },
+    "FtlLead": {
+      "title": "FtlLead",
+      "description": "Central FTL lead record. Contains only public/shared quotation fields; internal proposed rates and notes live in restricted subcollections.",
+      "type": "object",
+      "properties": {
+        "bookingRef": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "vendorUserId": { "type": "string" },
+        "vendorName": { "type": "string" },
+        "vendorCompany": { "type": "string" },
+        "originCity": { "type": "string" },
+        "originAddress": { "type": "string" },
+        "destCity": { "type": "string" },
+        "destState": { "type": "string" },
+        "destAddress": { "type": "string" },
+        "extraLoadingStops": { "type": "array" },
+        "extraUnloadingStops": { "type": "array" },
+        "vehicleTypeName": { "type": "string" },
+        "goodsName": { "type": "string" },
+        "materialDescription": { "type": "string" },
+        "weightTons": { "type": "number" },
+        "preferredLoadingDate": { "type": "string" },
+        "distanceKm": { "type": "integer" },
+        "leadStatus": { "type": "string", "enum": ["NEW_LEAD", "RATE_PENDING", "SUPPLY_REVIEW", "RATE_ENTERED", "PENDING_APPROVAL", "RATE_FINALISED", "RATE_SHARED", "NEGOTIATION", "ORDER_CONFIRMED", "TRUCK_ASSIGNED", "PICKUP", "IN_TRANSIT", "DELIVERED", "POD_SUBMITTED", "ORDER_COMPLETED", "CANCELLED"] },
+        "rateStatus": { "type": "string", "enum": ["RATE_PENDING", "RATE_ENTERED", "PENDING_APPROVAL", "RATE_APPROVED", "RATE_REJECTED", "RATE_REVISED", "RATE_SHARED"] },
+        "activeRevisionNumber": { "type": "integer" },
+        "sharedRevisionNumber": { "type": "integer" },
+        "sharedFreightRate": { "type": "number" },
+        "sharedAdditionalCharges": { "type": "number" },
+        "sharedTotalAmount": { "type": "number" },
+        "sharedVehicleType": { "type": "string" },
+        "sharedOrigin": { "type": "string" },
+        "sharedDestination": { "type": "string" },
+        "sharedValidUntil": { "type": "string" },
+        "sharedRemarks": { "type": "string" },
+        "sharedByUid": { "type": "string" },
+        "sharedByName": { "type": "string" },
+        "sharedAt": { "type": "string", "format": "date-time" },
+        "vendorResponseStatus": { "type": "string", "enum": ["NONE", "ACCEPTED", "REJECTED", "NEGOTIATION_REQUESTED"] },
+        "vendorResponseNote": { "type": "string" },
+        "vendorRespondedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookingRef", "idempotencyKey", "vendorUserId", "originCity", "destCity", "vehicleTypeName", "goodsName", "distanceKm", "leadStatus", "rateStatus", "activeRevisionNumber", "vendorResponseStatus", "createdAt", "updatedAt"]
+    },
+    "InternalRateRevision": {
+      "title": "InternalRateRevision",
+      "description": "Restricted Supply Team manual rate revision record. Never readable by vendors/customers.",
+      "type": "object",
+      "properties": {
+        "leadId": { "type": "string" },
+        "revisionNumber": { "type": "integer" },
+        "currentRevision": { "type": "boolean" },
+        "proposedFreightRate": { "type": "number" },
+        "additionalCharges": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "vehicleType": { "type": "string" },
+        "origin": { "type": "string" },
+        "destination": { "type": "string" },
+        "validUntil": { "type": "string" },
+        "quotationRemarks": { "type": "string" },
+        "internalNotes": { "type": "string" },
+        "rateStatus": { "type": "string", "enum": ["RATE_ENTERED", "PENDING_APPROVAL", "RATE_APPROVED", "RATE_REJECTED", "RATE_REVISED", "RATE_SHARED"] },
+        "enteredByUid": { "type": "string" },
+        "enteredByName": { "type": "string" },
+        "enteredAt": { "type": "string", "format": "date-time" },
+        "approvedByUid": { "type": "string" },
+        "approvedByName": { "type": "string" },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "approvalRemarks": { "type": "string" },
+        "sharedByUid": { "type": "string" },
+        "sharedByName": { "type": "string" },
+        "sharedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["leadId", "revisionNumber", "currentRevision", "proposedFreightRate", "additionalCharges", "totalAmount", "vehicleType", "origin", "destination", "validUntil", "rateStatus", "enteredByUid", "enteredByName", "enteredAt", "createdAt", "updatedAt"]
+    },
+    "RateHistoryEvent": {
+      "title": "RateHistoryEvent",
+      "description": "Immutable append-only revision and audit event on an FTL lead.",
+      "type": "object",
+      "properties": {
+        "leadId": { "type": "string" },
+        "action": { "type": "string" },
+        "revisionNumber": { "type": "integer" },
+        "previousStatus": { "type": "string" },
+        "newStatus": { "type": "string" },
+        "amountSnapshot": { "type": "number" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "remarks": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["leadId", "action", "revisionNumber", "previousStatus", "newStatus", "actorUid", "actorName", "actorRole", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Central immutable audit log for FTL rate, approval, and sharing actions.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityRef": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "action", "entityType", "entityRef", "details", "createdAt"]
     },
     "CloudTrip": {
       "title": "CloudTrip",
@@ -30,7 +174,7 @@
         "loadType": { "type": "string", "enum": ["Full Truck", "Part Load"] },
         "distanceKm": { "type": "integer" },
         "estimatedFare": { "type": "number" },
-        "status": { "type": "string", "enum": ["Confirmed", "In Transit", "Delivered", "Cancelled"] },
+        "status": { "type": "string", "enum": ["Rate Pending", "Confirmed", "In Transit", "Delivered", "Cancelled"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -85,6 +229,30 @@
     }
   },
   "firestore": {
+    "/roles/{userId}": {
+      "schema": { "$ref": "#/entities/RoleAssignment" },
+      "description": "Owner/Admin-managed RBAC roles controlling Supply Team, Approver, and Operations access."
+    },
+    "/ftl_config/{configId}": {
+      "schema": { "$ref": "#/entities/FtlRateSettings" },
+      "description": "Global FTL manual rate approval and vendor negotiation settings."
+    },
+    "/ftl_leads/{leadId}": {
+      "schema": { "$ref": "#/entities/FtlLead" },
+      "description": "Central FTL lead registry containing only non-confidential lead info and explicitly shared quotation values."
+    },
+    "/ftl_leads/{leadId}/internal_rates/{rateId}": {
+      "schema": { "$ref": "#/entities/InternalRateRevision" },
+      "description": "Confidential Supply Team rate proposals, internal notes, and revision history. Blocked from vendors."
+    },
+    "/ftl_leads/{leadId}/rate_history/{eventId}": {
+      "schema": { "$ref": "#/entities/RateHistoryEvent" },
+      "description": "Immutable append-only audit trail for every rate action on a lead. Blocked from vendors."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Central immutable audit log for FTL rate creation, edits, approvals, rejections, sharing, and role changes."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Authenticated user cloud profile."

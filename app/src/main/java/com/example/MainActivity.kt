@@ -56,6 +56,7 @@ import androidx.navigation.navArgument
 import com.example.data.model.UserRole
 import com.example.firebase.AiAssistantRepository
 import com.example.firebase.CloudRepository
+import com.example.firebase.FtlRateRepository
 import com.example.firebase.configureAppCheck
 import com.example.firebase.signOutFirebase
 import com.example.ui.MainViewModel
@@ -109,8 +110,12 @@ object Routes {
     const val ADMIN_PANEL = "admin_panel"
 
     fun login(role: String) = "login/$role"
-    fun locationPicker(isLoading: Boolean) = "location_picker/${if (isLoading) "loading" else "unloading"}"
+    fun locationPicker(isLoading: Boolean, isExtraStop: Boolean = false): String {
+        val base = if (isLoading) "loading" else "unloading"
+        return "location_picker/${if (isExtraStop) "extra_$base" else base}"
+    }
     fun routeMap(isDriverMode: Boolean) = "route_map/${if (isDriverMode) "driver" else "customer"}"
+    fun routeMapMode(mode: String) = "route_map/$mode"
     fun explorer(dest: String?) = if (dest.isNullOrBlank()) "route_explorer" else "route_explorer?dest=$dest"
     fun driverSuccess(refId: String) = "driver_success/$refId"
 }
@@ -165,6 +170,7 @@ class MainActivity : ComponentActivity() {
                     firebaseUser = firebaseUser,
                     viewModel = vm,
                     cloudRepository = app.cloudRepository,
+                    ftlRateRepository = app.ftlRateRepository,
                     aiRepository = app.aiRepository,
                     onRefreshFirebaseUser = { firebaseUser = Firebase.auth.currentUser }
                 )
@@ -178,6 +184,7 @@ private fun TimeboundRoot(
     firebaseUser: FirebaseUser?,
     viewModel: MainViewModel,
     cloudRepository: CloudRepository,
+    ftlRateRepository: FtlRateRepository,
     aiRepository: AiAssistantRepository,
     onRefreshFirebaseUser: () -> Unit
 ) {
@@ -212,7 +219,7 @@ private fun TimeboundRoot(
     val navigateByRole: (String) -> Unit = { role ->
         val dest = when (role) {
             UserRole.DRIVER -> Routes.DRIVER_STATUS
-            UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.OPERATIONS -> Routes.ADMIN_PANEL
+            UserRole.OWNER, UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPLY_TEAM, UserRole.OPERATIONS -> Routes.ADMIN_PANEL
             else -> Routes.CUSTOMER_HOME
         }
         navController.navigate(dest) {
@@ -406,11 +413,15 @@ private fun TimeboundRoot(
                         onOpenLocationPicker = { isLoading ->
                             navController.navigate(Routes.locationPicker(isLoading))
                         },
+                        onOpenExtraStopPicker = { isLoading ->
+                            navController.navigate(Routes.locationPicker(isLoading, isExtraStop = true))
+                        },
                         onOpenRouteMap = { navController.navigate(Routes.routeMap(isDriverMode = false)) },
                         onOpenProfile = { navController.navigate(Routes.CUSTOMER_PROFILE) },
                         onOpenCallSupport = { navController.navigate(Routes.CUSTOMER_HELP) },
                         onBookingCreated = { navController.navigate(Routes.CUSTOMER_TRIPS) },
-                        cloudRepository = if (firebaseUser != null) cloudRepository else null
+                        cloudRepository = if (firebaseUser != null) cloudRepository else null,
+                        ftlRateRepository = if (firebaseUser != null) ftlRateRepository else null
                     )
                 }
 
@@ -418,13 +429,19 @@ private fun TimeboundRoot(
                     route = Routes.LOCATION_PICKER,
                     arguments = listOf(navArgument("mode") { type = NavType.StringType })
                 ) { entry ->
-                    val isLoading = entry.arguments?.getString("mode") != "unloading"
+                    val mode = entry.arguments?.getString("mode") ?: "loading"
+                    val isExtraStop = mode.startsWith("extra_")
+                    val isLoading = mode.endsWith("loading") && !mode.endsWith("unloading")
                     LocationPickerScreen(
                         isLoading = isLoading,
+                        isExtraStop = isExtraStop,
                         viewModel = viewModel,
                         onBack = { navController.popBackStack() },
                         onOpenMapPicker = {
-                            navController.navigate(Routes.routeMap(isDriverMode = false))
+                            navController.navigate(
+                                if (isExtraStop) Routes.routeMapMode(mode)
+                                else Routes.routeMap(isDriverMode = false)
+                            )
                         },
                         onLocationSelected = { navController.popBackStack() }
                     )
@@ -434,18 +451,32 @@ private fun TimeboundRoot(
                     route = Routes.ROUTE_MAP,
                     arguments = listOf(navArgument("mode") { type = NavType.StringType })
                 ) { entry ->
-                    val isDriverMode = entry.arguments?.getString("mode") == "driver"
+                    val mode = entry.arguments?.getString("mode") ?: "customer"
+                    val isDriverMode = mode == "driver"
+                    val isExtraStop = mode.startsWith("extra_")
+                    val extraStopIsLoading = mode == "extra_loading"
                     RouteMapScreen(
                         isDriverMode = isDriverMode,
+                        isExtraStop = isExtraStop,
+                        extraStopIsLoading = extraStopIsLoading,
                         viewModel = viewModel,
                         onBack = { navController.popBackStack() },
                         onOpenLocationPicker = { isLoading ->
-                            navController.navigate(Routes.locationPicker(isLoading))
+                            navController.navigate(
+                                if (isExtraStop) Routes.locationPicker(extraStopIsLoading, isExtraStop = true)
+                                else Routes.locationPicker(isLoading)
+                            )
                         },
                         onConfirmRoute = {
-                            val dest = viewModel.session.value.destCity.takeIf { it.isNotBlank() }
-                            navController.navigate(Routes.explorer(dest)) {
-                                popUpTo(Routes.CUSTOMER_HOME)
+                            if (isExtraStop) {
+                                // Return past both RouteMapScreen and LocationPickerScreen to the booking screen
+                                val poppedToHome = navController.popBackStack(Routes.CUSTOMER_HOME, inclusive = false)
+                                if (!poppedToHome) navController.popBackStack()
+                            } else {
+                                val dest = viewModel.session.value.destCity.takeIf { it.isNotBlank() }
+                                navController.navigate(Routes.explorer(dest)) {
+                                    popUpTo(Routes.CUSTOMER_HOME)
+                                }
                             }
                         }
                     )
@@ -468,7 +499,8 @@ private fun TimeboundRoot(
                                 popUpTo(Routes.CUSTOMER_HOME)
                             }
                         },
-                        cloudRepository = if (firebaseUser != null) cloudRepository else null
+                        cloudRepository = if (firebaseUser != null) cloudRepository else null,
+                        ftlRateRepository = if (firebaseUser != null) ftlRateRepository else null
                     )
                 }
 
@@ -523,7 +555,8 @@ private fun TimeboundRoot(
                 composable(Routes.ADMIN_PANEL) {
                     AdminPanelScreen(
                         viewModel = viewModel,
-                        onLogout = performFullSignOut
+                        onLogout = performFullSignOut,
+                        ftlRateRepository = if (firebaseUser != null) ftlRateRepository else null
                     )
                 }
             }

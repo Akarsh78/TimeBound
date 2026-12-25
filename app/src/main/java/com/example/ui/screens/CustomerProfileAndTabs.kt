@@ -749,6 +749,9 @@ fun CustomerTripsScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                item(key = "vendor_ftl_quotes_section") {
+                    CustomerFtlQuotesSection(viewModel = viewModel)
+                }
                 items(filteredTrips, key = { it.id }) { trip ->
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -817,7 +820,10 @@ fun CustomerTripsScreen(
                             Spacer(modifier = Modifier.height(10.dp))
                             HorizontalDivider(color = TimeboundBorder)
                             Spacer(modifier = Modifier.height(10.dp))
-                            val (tripMin, tripMax) = if (trip.estimatedFareMax > trip.estimatedFareMin) {
+                            val isRatePendingTrip = trip.loadType == "Full Truck" && trip.estimatedFare <= 0.0
+                            val (tripMin, tripMax) = if (isRatePendingTrip) {
+                                0.0 to 0.0
+                            } else if (trip.estimatedFareMax > trip.estimatedFareMin) {
                                 trip.estimatedFareMin to trip.estimatedFareMax
                             } else {
                                 computeEstimateRange(trip.estimatedFare)
@@ -841,17 +847,34 @@ fun CustomerTripsScreen(
                                     )
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        "Est. budget",
-                                        style = MaterialTheme.typography.labelSmall.copy(color = TimeboundTextSecondary)
-                                    )
-                                    Text(
-                                        formatFareRange(tripMin, tripMax),
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            color = TimeboundInk,
-                                            fontWeight = FontWeight.Bold
+                                    if (isRatePendingTrip) {
+                                        Text(
+                                            "Rate Pending",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = Color(0xFFD97706),
+                                                fontWeight = FontWeight.Bold
+                                            )
                                         )
-                                    )
+                                        Text(
+                                            "Supply quote",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = TimeboundTextMuted,
+                                                fontSize = 10.sp
+                                            )
+                                        )
+                                    } else {
+                                        Text(
+                                            if (trip.loadType == "Full Truck") "Approved quote" else "Est. budget",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = TimeboundTextSecondary)
+                                        )
+                                        Text(
+                                            formatFareRange(tripMin, tripMax),
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                color = TimeboundInk,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        )
+                                    }
                                 }
                             }
                             Spacer(modifier = Modifier.height(8.dp))
@@ -883,11 +906,12 @@ fun CustomerTripsScreen(
                                             if (extraLoad.isNotEmpty()) append("\nExtra Loading: ${extraLoad.joinToString(", ")}")
                                             if (extraUnload.isNotEmpty()) append("\nExtra Unloading: ${extraUnload.joinToString(", ")}")
                                         }
+                                        val rateLine = if (isRatePendingTrip) "Rate: Rate Pending (Supply Team Review)" else "Quote/Budget: ${formatFareRange(tripMin, tripMax)}"
                                         val summary = "TIME BOUND Booking ${trip.bookingRef}\n" +
                                             "Route: ${trip.originCity} → ${trip.destCity} (${trip.distanceKm} km)$stopsLine\n" +
                                             "Truck: ${trip.vehicleTypeName} (${trip.loadType})\n" +
                                             "Goods: ${trip.goodsName}\n" +
-                                            "Estimated Budget: ${formatFareRange(tripMin, tripMax)}\n" +
+                                            "$rateLine\n" +
                                             "Status: ${trip.status}"
                                         val send = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/plain"
@@ -930,7 +954,10 @@ fun CustomerPaymentScreen(viewModel: MainViewModel) {
             .padding(16.dp)
     ) {
         val dueTrips = remember(trips) {
-            trips.filter { it.status in setOf("Confirmed", "In Transit", "Requested") }
+            trips.filter {
+                it.status in setOf("Confirmed", "In Transit", "Requested", "Order Confirmed", "Truck/Driver Assigned", "Pickup", "Delivered", "POD Submitted") &&
+                    it.estimatedFare > 0.0
+            }
         }
         val dueMin = remember(dueTrips) {
             dueTrips.sumOf { if (it.estimatedFareMax > it.estimatedFareMin) it.estimatedFareMin else computeEstimateRange(it.estimatedFare).first }
@@ -1037,7 +1064,10 @@ fun CustomerPaymentScreen(viewModel: MainViewModel) {
             )
         } else {
             trips.forEach { trip ->
-                val (minF, maxF) = if (trip.estimatedFareMax > trip.estimatedFareMin) {
+                val isRatePendingTrip = trip.loadType == "Full Truck" && trip.estimatedFare <= 0.0
+                val (minF, maxF) = if (isRatePendingTrip) {
+                    0.0 to 0.0
+                } else if (trip.estimatedFareMax > trip.estimatedFareMin) {
                     trip.estimatedFareMin to trip.estimatedFareMax
                 } else {
                     computeEstimateRange(trip.estimatedFare)
@@ -1063,8 +1093,16 @@ fun CustomerPaymentScreen(viewModel: MainViewModel) {
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Est. range", style = MaterialTheme.typography.labelSmall.copy(color = TimeboundTextSecondary))
-                            Text(formatFareRange(minF, maxF), fontWeight = FontWeight.Bold, color = TimeboundNavy)
+                            if (isRatePendingTrip) {
+                                Text("Pending quote", style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFD97706)))
+                                Text("Rate Pending", fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                            } else {
+                                Text(
+                                    if (trip.loadType == "Full Truck") "Approved quote" else "Est. range",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = TimeboundTextSecondary)
+                                )
+                                Text(formatFareRange(minF, maxF), fontWeight = FontWeight.Bold, color = TimeboundNavy)
+                            }
                         }
                     }
                 }

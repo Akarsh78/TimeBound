@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.ApplicationStatus
+import com.example.data.model.FtlLeadStatus
+import com.example.data.model.RateStatus
 import com.example.data.model.VehicleTypeEntity
 import com.example.ui.theme.TimeboundAmber
 import com.example.ui.theme.TimeboundAmberBg
@@ -195,7 +197,8 @@ fun RoutePriceCard(
     vehicle: VehicleTypeEntity,
     estimatedFare: Double,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showRateQuotePending: Boolean = false
 ) {
     Surface(
         modifier = modifier
@@ -294,24 +297,51 @@ fun RoutePriceCard(
                     )
                 }
 
-                val (rangeMin, rangeMax) = computeEstimateRange(estimatedFare)
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "Est. budget",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = TimeboundTextSecondary,
-                            fontStyle = FontStyle.Italic
+                if (showRateQuotePending) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = TimeboundAmberBg
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            Text(
+                                text = "Rate Pending",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = TimeboundAmber,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                            Text(
+                                text = "Manual quote",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = TimeboundTextSecondary,
+                                    fontSize = 10.sp
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    val (rangeMin, rangeMax) = computeEstimateRange(estimatedFare)
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "Est. budget",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = TimeboundTextSecondary,
+                                fontStyle = FontStyle.Italic
+                            )
                         )
-                    )
-                    Text(
-                        text = formatFareRange(rangeMin, rangeMax),
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            color = TimeboundTextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        ),
-                        maxLines = 1
-                    )
+                        Text(
+                            text = formatFareRange(rangeMin, rangeMax),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                color = TimeboundTextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            ),
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -359,3 +389,87 @@ fun StatusBadge(
         }
     }
 }
+
+@Composable
+fun RateStatusBadge(
+    status: String,
+    modifier: Modifier = Modifier
+) {
+    val (bg, fg) = when (status) {
+        RateStatus.RATE_PENDING -> TimeboundAmberBg to TimeboundAmber
+        RateStatus.RATE_ENTERED -> Color(0xFFE7F6FE) to TimeboundBlue
+        RateStatus.PENDING_APPROVAL -> TimeboundIndigoBg to TimeboundIndigo
+        RateStatus.RATE_APPROVED -> TimeboundGreenBg to TimeboundGreen
+        RateStatus.RATE_REJECTED -> TimeboundRedBg to TimeboundRed
+        RateStatus.RATE_REVISED -> TimeboundAmberBg to Color(0xFFB45309)
+        RateStatus.RATE_SHARED -> Color(0xFFE0F2FE) to Color(0xFF0369A1)
+        else -> Color(0xFFECEFF3) to TimeboundTextSecondary
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = bg
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(fg)
+            )
+            Text(
+                text = RateStatus.label(status),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = fg,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+fun FtlLeadStatusBadge(
+    status: String,
+    modifier: Modifier = Modifier
+) {
+    val (bg, fg) = when (status) {
+        FtlLeadStatus.ORDER_CONFIRMED,
+        FtlLeadStatus.DELIVERED,
+        FtlLeadStatus.POD_SUBMITTED,
+        FtlLeadStatus.ORDER_COMPLETED,
+        FtlLeadStatus.RATE_FINALISED -> TimeboundGreenBg to TimeboundGreen
+        FtlLeadStatus.TRUCK_ASSIGNED,
+        FtlLeadStatus.PICKUP,
+        FtlLeadStatus.IN_TRANSIT,
+        FtlLeadStatus.RATE_SHARED -> Color(0xFFE0F2FE) to Color(0xFF0369A1)
+        FtlLeadStatus.PENDING_APPROVAL -> TimeboundIndigoBg to TimeboundIndigo
+        FtlLeadStatus.NEGOTIATION,
+        FtlLeadStatus.SUPPLY_REVIEW,
+        FtlLeadStatus.NEW_LEAD,
+        FtlLeadStatus.RATE_PENDING -> TimeboundAmberBg to TimeboundAmber
+        FtlLeadStatus.CANCELLED -> TimeboundRedBg to TimeboundRed
+        else -> Color(0xFFECEFF3) to TimeboundTextSecondary
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = bg
+    ) {
+        Text(
+            text = FtlLeadStatus.label(status),
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = fg,
+                fontWeight = FontWeight.Bold
+            ),
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
