@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,11 +12,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Handshake
+import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,12 +41,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.FtlLeadStatus
+import com.example.data.model.FtlScheduleUtils
 import com.example.data.model.FtlVendorLeadView
 import com.example.data.model.VendorQuoteResponse
 import com.example.ui.MainViewModel
@@ -54,19 +66,20 @@ import com.example.ui.theme.TimeboundBorder
 import com.example.ui.theme.TimeboundCanvas
 import com.example.ui.theme.TimeboundGreen
 import com.example.ui.theme.TimeboundGreenBg
+import com.example.ui.theme.TimeboundIndigo
+import com.example.ui.theme.TimeboundIndigoBg
 import com.example.ui.theme.TimeboundInk
 import com.example.ui.theme.TimeboundNavy
 import com.example.ui.theme.TimeboundRed
-import com.example.ui.theme.TimeboundRedBg
 import com.example.ui.theme.TimeboundTextMuted
 import com.example.ui.theme.TimeboundTextSecondary
 import com.example.ui.theme.TimeboundWhite
 import kotlinx.coroutines.launch
 
 /**
- * Vendor/Customer-facing FTL Leads & Shared Quotations section.
+ * Vendor/Customer-facing FTL Leads, Tracking & Shared Quotations section.
  * Strictly consumes sanitized FtlVendorLeadView — NEVER displays internal notes,
- * unapproved proposals, draft rates, or cost calculations.
+ * unapproved proposals, draft rates, internal rejection reasons, or cost calculations.
  */
 @Composable
 fun CustomerFtlQuotesSection(
@@ -86,10 +99,10 @@ fun CustomerFtlQuotesSection(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "FTL Leads & Shared Quotations (${vendorLeads.size})",
+            text = "FTL Bookings & Shared Quotations (${vendorLeads.size})",
             style = MaterialTheme.typography.titleMedium.copy(color = TimeboundInk, fontWeight = FontWeight.Bold)
         )
         vendorLeads.forEach { lead ->
@@ -104,7 +117,7 @@ fun CustomerFtlQuotesSection(
                     .fillMaxWidth()
                     .testTag("vendor_ftl_card_${lead.bookingRef}")
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -121,6 +134,7 @@ fun CustomerFtlQuotesSection(
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = when {
+                                lead.leadStatus == FtlLeadStatus.CANCELLED -> Color(0xFFFEE2E2)
                                 lead.canRespond -> Color(0xFFE0F2FE)
                                 lead.rateVisible -> TimeboundGreenBg
                                 else -> TimeboundAmberBg
@@ -130,6 +144,7 @@ fun CustomerFtlQuotesSection(
                                 text = lead.displayStatus,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = when {
+                                        lead.leadStatus == FtlLeadStatus.CANCELLED -> TimeboundRed
                                         lead.canRespond -> Color(0xFF0369A1)
                                         lead.rateVisible -> TimeboundGreen
                                         else -> TimeboundAmber
@@ -141,17 +156,147 @@ fun CustomerFtlQuotesSection(
                         }
                     }
 
+                    // Route
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(lead.originCity, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        RouteConnectorLine(modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-                        Text(lead.destCity, fontWeight = FontWeight.SemiBold)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(lead.originCity, fontWeight = FontWeight.SemiBold, color = TimeboundInk)
+                            if (lead.originAddress.isNotBlank()) {
+                                Text(
+                                    lead.originAddress,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TimeboundTextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        RouteConnectorLine(modifier = Modifier.width(64.dp).padding(horizontal = 8.dp))
+                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                            Text(lead.destCity, fontWeight = FontWeight.SemiBold, color = TimeboundInk)
+                            if (lead.destAddress.isNotBlank()) {
+                                Text(
+                                    lead.destAddress,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TimeboundTextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
 
+                    // Visual Multi-Stage Order Tracking Bar (hidden for Cancelled)
+                    if (lead.leadStatus != FtlLeadStatus.CANCELLED) {
+                        VendorOrderProgressTracker(leadStatus = lead.leadStatus)
+                    }
+
+                    // Separate Pickup & Delivery Schedule (distinct from booking creation timestamp)
+                    if (lead.pickupDate.isNotBlank() || lead.deliveryDate.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = TimeboundCanvas,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Rounded.Schedule, contentDescription = null, tint = TimeboundBlueDeep, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        "Pickup: ${if (lead.pickupDate.isNotBlank()) FtlScheduleUtils.formatDisplayDateTime(lead.pickupDate, lead.pickupTime) else "Pending"}",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = TimeboundInk, fontWeight = FontWeight.SemiBold)
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Rounded.Schedule, contentDescription = null, tint = TimeboundGreen, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        "Delivery: ${if (lead.deliveryDate.isNotBlank()) FtlScheduleUtils.formatDisplayDateTime(lead.deliveryDate, lead.deliveryTime) else "Pending"}",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = TimeboundInk, fontWeight = FontWeight.SemiBold)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Load summary with vehicle count & quantity
+                    val truckLabel = if (lead.numberOfVehicles > 1) {
+                        "${lead.numberOfVehicles}× ${lead.vehicleTypeName}"
+                    } else {
+                        lead.vehicleTypeName
+                    }
+                    val loadParts = buildList {
+                        add(truckLabel)
+                        add(lead.goodsName)
+                        if (lead.quantityDescription.isNotBlank()) add(lead.quantityDescription)
+                        if (lead.weightTons > 0) add("${lead.weightTons}T")
+                        add("${lead.distanceKm} km")
+                    }
                     Text(
-                        "${lead.vehicleTypeName} • ${lead.goodsName} • ${lead.distanceKm} km${if (lead.weightTons > 0) " • ${lead.weightTons}T" else ""}",
+                        loadParts.joinToString(" • "),
                         style = MaterialTheme.typography.bodySmall,
                         color = TimeboundTextSecondary
                     )
+
+                    // Assigned Coordinator (Seller) & GST / Supporting Doc badges
+                    if (!lead.assignedSellerName.isNullOrBlank() || lead.gstNumber.isNotBlank() || lead.supportingDocName.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!lead.assignedSellerName.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = TimeboundIndigoBg
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = TimeboundIndigo, modifier = Modifier.size(13.dp))
+                                        Text(
+                                            "Coordinator: ${lead.assignedSellerName}",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = TimeboundIndigo, fontWeight = FontWeight.SemiBold),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            if (lead.gstNumber.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = TimeboundCanvas
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Badge, contentDescription = null, tint = TimeboundTextSecondary, modifier = Modifier.size(12.dp))
+                                        Text("GST", style = MaterialTheme.typography.labelSmall.copy(color = TimeboundTextSecondary, fontWeight = FontWeight.Bold))
+                                    }
+                                }
+                            }
+                            if (lead.supportingDocName.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = TimeboundGreenBg
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Description, contentDescription = null, tint = TimeboundGreen, modifier = Modifier.size(12.dp))
+                                        Text("Doc", style = MaterialTheme.typography.labelSmall.copy(color = TimeboundGreen, fontWeight = FontWeight.Bold))
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     if (lead.extraLoadingStops.isNotEmpty()) {
                         Text("Extra Loading: ${lead.extraLoadingStops.joinToString(" • ")}", style = MaterialTheme.typography.labelSmall, color = TimeboundGreen)
@@ -341,3 +486,88 @@ fun CustomerFtlQuotesSection(
         )
     }
 }
+
+@Composable
+private fun VendorOrderProgressTracker(leadStatus: String) {
+    val activeStep = when (leadStatus) {
+        FtlLeadStatus.NEW_LEAD -> 0
+        FtlLeadStatus.SELLER_ASSIGNED,
+        FtlLeadStatus.SELLER_ACCEPTED,
+        FtlLeadStatus.SELLER_REJECTED -> 1
+        FtlLeadStatus.RATE_PENDING,
+        FtlLeadStatus.SUPPLY_REVIEW,
+        FtlLeadStatus.RATE_ENTERED,
+        FtlLeadStatus.PENDING_APPROVAL,
+        FtlLeadStatus.RATE_FINALISED -> 2
+        FtlLeadStatus.RATE_SHARED,
+        FtlLeadStatus.NEGOTIATION -> 3
+        FtlLeadStatus.ORDER_CONFIRMED,
+        FtlLeadStatus.TRUCK_ASSIGNED -> 4
+        FtlLeadStatus.PICKUP,
+        FtlLeadStatus.IN_TRANSIT -> 5
+        FtlLeadStatus.DELIVERED,
+        FtlLeadStatus.POD_SUBMITTED,
+        FtlLeadStatus.ORDER_COMPLETED -> 6
+        else -> 0
+    }
+    val labels = listOf("Booked", "Assigned", "Rate", "Quote", "Confirmed", "Transit", "Done")
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            labels.forEachIndexed { index, _ ->
+                val done = index < activeStep
+                val current = index == activeStep
+                Box(
+                    modifier = Modifier
+                        .size(if (current) 12.dp else 9.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                done -> TimeboundGreen
+                                current -> TimeboundBlueDeep
+                                else -> TimeboundBorder
+                            }
+                        )
+                )
+                if (index < labels.lastIndex) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(2.5.dp)
+                            .background(if (index < activeStep) TimeboundGreen else TimeboundBorder)
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            labels.forEachIndexed { index, label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 9.sp,
+                        color = when {
+                            index < activeStep -> TimeboundGreen
+                            index == activeStep -> TimeboundBlueDeep
+                            else -> TimeboundTextMuted
+                        },
+                        fontWeight = if (index == activeStep) FontWeight.Bold else FontWeight.Normal
+                    ),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+

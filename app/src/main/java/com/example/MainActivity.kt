@@ -79,6 +79,7 @@ import com.example.ui.screens.RouteMapScreen
 import com.example.ui.screens.RoutePriceExplorerScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.WelcomeRoleScreen
+import com.example.ui.screens.admin.SellerDashboardScreen
 import com.example.ui.theme.TimeboundInk
 import com.example.ui.theme.TimeboundTextMuted
 import com.example.ui.theme.TimeboundTheme
@@ -108,6 +109,7 @@ object Routes {
     const val CUSTOMER_HELP = "customer_help"
     const val CUSTOMER_PROFILE = "customer_profile"
     const val ADMIN_PANEL = "admin_panel"
+    const val SELLER_DASHBOARD = "seller_dashboard"
 
     fun login(role: String) = "login/$role"
     fun locationPicker(isLoading: Boolean, isExtraStop: Boolean = false): String {
@@ -219,6 +221,7 @@ private fun TimeboundRoot(
     val navigateByRole: (String) -> Unit = { role ->
         val dest = when (role) {
             UserRole.DRIVER -> Routes.DRIVER_STATUS
+            UserRole.SELLER -> Routes.SELLER_DASHBOARD
             UserRole.OWNER, UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPLY_TEAM, UserRole.OPERATIONS -> Routes.ADMIN_PANEL
             else -> Routes.CUSTOMER_HOME
         }
@@ -557,6 +560,13 @@ private fun TimeboundRoot(
                         viewModel = viewModel,
                         onLogout = performFullSignOut,
                         ftlRateRepository = if (firebaseUser != null) ftlRateRepository else null
+                    )
+                }
+
+                composable(Routes.SELLER_DASHBOARD) {
+                    SellerDashboardScreen(
+                        viewModel = viewModel,
+                        onLogout = performFullSignOut
                     )
                 }
             }

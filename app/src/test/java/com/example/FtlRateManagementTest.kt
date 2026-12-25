@@ -94,7 +94,15 @@ class FtlRateManagementTest {
             idempotencyKey = "idem_lead_test_001",
             materialDescription = "Industrial pumps",
             weightTons = 14.5,
-            preferredLoadingDate = futureDateIso(3)
+            preferredLoadingDate = futureDateIso(3),
+            pickupDate = futureDateIso(3),
+            pickupTime = "09:30",
+            pickupContactName = "Rajesh Kumar",
+            pickupContactMobile = "9876543211",
+            deliveryDate = futureDateIso(5),
+            deliveryTime = "18:00",
+            deliveryContactName = "Anil Gupta",
+            deliveryContactMobile = "9876543212"
         ).getOrThrow()
 
         // Duplicate submission with identical idempotencyKey must NOT create a second row
@@ -109,7 +117,15 @@ class FtlRateManagementTest {
             loadType = "Full Truck",
             distanceKm = 520,
             estimatedFare = 99999.0,
-            idempotencyKey = "idem_lead_test_001"
+            idempotencyKey = "idem_lead_test_001",
+            pickupDate = futureDateIso(3),
+            pickupTime = "09:30",
+            pickupContactName = "Rajesh Kumar",
+            pickupContactMobile = "9876543211",
+            deliveryDate = futureDateIso(5),
+            deliveryTime = "18:00",
+            deliveryContactName = "Anil Gupta",
+            deliveryContactMobile = "9876543212"
         ).getOrThrow()
 
         assertEquals(firstRef, dupRef)
@@ -143,7 +159,15 @@ class FtlRateManagementTest {
             extraUnloadingStops = emptyList(),
             vehicleTypeName = "Container 32ft",
             goodsName = "Electronics",
-            distanceKm = 280
+            distanceKm = 280,
+            pickupDate = futureDateIso(2),
+            pickupTime = "10:00",
+            pickupContactName = "Rajesh",
+            pickupContactMobile = "9876543211",
+            deliveryDate = futureDateIso(4),
+            deliveryTime = "16:00",
+            deliveryContactName = "Anil",
+            deliveryContactMobile = "9876543212"
         ).getOrThrow()
 
         for (blockedRole in listOf(UserRole.CUSTOMER, UserRole.DRIVER, UserRole.OPERATIONS)) {
@@ -186,7 +210,15 @@ class FtlRateManagementTest {
             extraUnloadingStops = emptyList(),
             vehicleTypeName = "Container 32ft",
             goodsName = "Electronics",
-            distanceKm = 1400
+            distanceKm = 1400,
+            pickupDate = futureDateIso(2),
+            pickupTime = "08:00",
+            pickupContactName = "Rajesh",
+            pickupContactMobile = "9876543211",
+            deliveryDate = futureDateIso(6),
+            deliveryTime = "20:00",
+            deliveryContactName = "Anil",
+            deliveryContactMobile = "9876543212"
         ).getOrThrow()
 
         // Supply Team enters Rev 1 manually
@@ -371,7 +403,8 @@ class FtlRateManagementTest {
         val vendor = db.dao().getUserByMobile("9876543210")!!
         val base = repo.ftlEngine.createFtlLead(
             "TB-KPI-1", "idem_kpi_1", vendor.id, "A", "a", "B", "S", "b",
-            emptyList(), emptyList(), "Container", "Goods", distanceKm = 100
+            emptyList(), emptyList(), "Container", "Goods", distanceKm = 100,
+            enforceSchedule = false
         ).getOrThrow()
         val l2 = base.copy(id = 2, rateStatus = RateStatus.PENDING_APPROVAL, leadStatus = FtlLeadStatus.PENDING_APPROVAL)
         val l3 = base.copy(id = 3, rateStatus = RateStatus.RATE_APPROVED, leadStatus = FtlLeadStatus.RATE_FINALISED)

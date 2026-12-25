@@ -117,6 +117,7 @@ class TimeboundRepository(
     val activeGoodsTypes: Flow<List<GoodsTypeEntity>> = dao.observeActiveGoodsTypes()
     val auditLogs: Flow<List<AuditLogEntity>> = dao.observeAuditLogs()
     val allTrips: Flow<List<TripEntity>> = dao.observeAllTrips()
+    val activeSellers: Flow<List<UserEntity>> = dao.observeActiveSellers()
 
     fun observeUser(userId: Long): Flow<UserEntity?> = dao.observeUserById(userId)
     fun observeTrips(userId: Long): Flow<List<TripEntity>> = dao.observeTripsForUser(userId)
@@ -224,6 +225,7 @@ class TimeboundRepository(
             UserRole.CUSTOMER -> "9876543210"
             UserRole.DRIVER -> "9811223344"
             UserRole.SUPPLY_TEAM -> "9999000022"
+            UserRole.SELLER -> "9999000033"
             else -> "9999000011"
         }
         val user = dao.getUserByMobile(mobile)
@@ -842,7 +844,25 @@ class TimeboundRepository(
         materialDescription: String = "",
         weightTons: Double = 0.0,
         preferredLoadingDate: String = "",
-        idempotencyKey: String? = null
+        idempotencyKey: String? = null,
+        pickupDate: String = "",
+        pickupTime: String = "",
+        pickupContactName: String = "",
+        pickupContactMobile: String = "",
+        deliveryDate: String = "",
+        deliveryTime: String = "",
+        deliveryContactName: String = "",
+        deliveryContactMobile: String = "",
+        numberOfVehicles: Int = 1,
+        quantityDescription: String = "",
+        loadingInstructions: String = "",
+        unloadingInstructions: String = "",
+        specialRequirements: String = "",
+        vendorCompany: String = "",
+        gstNumber: String = "",
+        supportingDocName: String = "",
+        supportingDocUri: String = "",
+        additionalRemarks: String = ""
     ): Result<String> {
         if (originCity.isBlank() || originAddress.isBlank() || destCity.isBlank()) {
             return Result.failure(IllegalArgumentException("Pickup city, pickup address, and destination city are required."))
@@ -885,6 +905,44 @@ class TimeboundRepository(
                 return Result.success(existingLead.bookingRef)
             }
             val ref = SecurityUtils.generateBookingReference()
+            // Validate & create central lead FIRST so invalid schedules never insert orphan trip rows
+            ftlEngine.createFtlLead(
+                bookingRef = ref,
+                idempotencyKey = safeKey,
+                vendorUserId = userId,
+                originCity = originCity,
+                originAddress = originAddress,
+                destCity = destCity,
+                destState = destState,
+                destAddress = destAddress,
+                extraLoadingStops = cleanLoadingStops,
+                extraUnloadingStops = cleanUnloadingStops,
+                vehicleTypeName = dbVehicle.name,
+                goodsName = dbGoods.name,
+                materialDescription = materialDescription,
+                weightTons = weightTons,
+                preferredLoadingDate = preferredLoadingDate.ifBlank { pickupDate },
+                distanceKm = distanceKm,
+                pickupDate = pickupDate,
+                pickupTime = pickupTime,
+                pickupContactName = pickupContactName,
+                pickupContactMobile = pickupContactMobile,
+                deliveryDate = deliveryDate,
+                deliveryTime = deliveryTime,
+                deliveryContactName = deliveryContactName,
+                deliveryContactMobile = deliveryContactMobile,
+                numberOfVehicles = numberOfVehicles,
+                quantityDescription = quantityDescription,
+                loadingInstructions = loadingInstructions,
+                unloadingInstructions = unloadingInstructions,
+                specialRequirements = specialRequirements,
+                vendorCompanyOverride = vendorCompany,
+                gstNumber = gstNumber,
+                supportingDocName = supportingDocName,
+                supportingDocUri = supportingDocUri,
+                additionalRemarks = additionalRemarks,
+                enforceSchedule = true
+            ).onFailure { return Result.failure(it) }
             dao.insertTrip(
                 TripEntity(
                     bookingRef = ref,
@@ -906,24 +964,6 @@ class TimeboundRepository(
                     status = "Rate Pending"
                 )
             )
-            ftlEngine.createFtlLead(
-                bookingRef = ref,
-                idempotencyKey = safeKey,
-                vendorUserId = userId,
-                originCity = originCity,
-                originAddress = originAddress,
-                destCity = destCity,
-                destState = destState,
-                destAddress = destAddress,
-                extraLoadingStops = cleanLoadingStops,
-                extraUnloadingStops = cleanUnloadingStops,
-                vehicleTypeName = dbVehicle.name,
-                goodsName = dbGoods.name,
-                materialDescription = materialDescription,
-                weightTons = weightTons,
-                preferredLoadingDate = preferredLoadingDate,
-                distanceKm = distanceKm
-            ).getOrThrow()
             return Result.success(ref)
         }
 

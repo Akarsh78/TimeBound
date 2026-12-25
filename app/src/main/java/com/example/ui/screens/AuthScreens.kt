@@ -286,6 +286,30 @@ fun WelcomeRoleScreen(
                 onSecondaryClick = { onNavigateLogin(UserRole.SUPPLY_TEAM) }
             )
 
+            Spacer(modifier = Modifier.height(14.dp))
+
+            RoleSelectionCard(
+                icon = Icons.Rounded.Person,
+                iconBg = Color(0xFFEEF2FF),
+                iconTint = Color(0xFF4338CA),
+                title = "Seller Desk",
+                subtitle = "Handle assigned FTL leads, coordinate with vendors & supply team",
+                primaryButtonText = "Open Seller Desk",
+                secondaryButtonText = "Seller Login",
+                isLoading = loadingRole == UserRole.SELLER,
+                tagPrefix = "seller",
+                onPrimaryClick = {
+                    scope.launch {
+                        loadingRole = UserRole.SELLER
+                        viewModel.repository.loginDemoRole(UserRole.SELLER)
+                            .onSuccess { onAuthenticated(UserRole.SELLER) }
+                            .onFailure { viewModel.showMessage(it.message ?: "Login error") }
+                        loadingRole = null
+                    }
+                },
+                onSecondaryClick = { onNavigateLogin(UserRole.SELLER) }
+            )
+
             Spacer(modifier = Modifier.height(20.dp))
 
             Surface(
@@ -439,7 +463,9 @@ fun LoginSignupScreen(
 
     val roleLabel = when (role) {
         UserRole.DRIVER -> "Driver Partner"
-        UserRole.SUPER_ADMIN, UserRole.ADMIN -> "Admin Console"
+        UserRole.SELLER -> "Seller Desk"
+        UserRole.SUPPLY_TEAM -> "Supply Team"
+        UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.OWNER -> "Admin Console"
         else -> "Customer"
     }
 
@@ -676,7 +702,9 @@ fun LoginSignupScreen(
             Spacer(modifier = Modifier.height(16.dp))
             val demoHint = when (role) {
                 UserRole.DRIVER -> "Demo Driver: 9811223344 / Driver@123"
-                UserRole.SUPER_ADMIN, UserRole.ADMIN -> "Demo Admin: admin@timebound.in / Admin@123"
+                UserRole.SELLER -> "Demo Seller: seller1@timebound.in / Seller@123"
+                UserRole.SUPPLY_TEAM -> "Demo Supply: supply@timebound.in / Supply@123"
+                UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.OWNER -> "Demo Admin: admin@timebound.in / Admin@123"
                 else -> "Demo Customer: 9876543210 / Timebound@123"
             }
             Surface(
@@ -1265,6 +1293,7 @@ fun FirstAuthScreen(
                                                 listOf(
                                                     Triple("Customer", "9876543210", "Timebound@123"),
                                                     Triple("Driver", "9811223344", "Driver@123"),
+                                                    Triple("Seller", "seller1@timebound.in", "Seller@123"),
                                                     Triple("Admin", "admin@timebound.in", "Admin@123")
                                                 ).forEach { (label, id, pass) ->
                                                     Surface(
@@ -1272,12 +1301,13 @@ fun FirstAuthScreen(
                                                         color = TimeboundSkyPill,
                                                         modifier = Modifier
                                                             .weight(1f)
-                                                            .height(40.dp)
+                                                            .height(48.dp)
                                                             .clickable {
                                                                 identifier = id
                                                                 loginPassword = pass
                                                                 errorMsg = null
                                                             }
+                                                            .testTag("demo_chip_${label.lowercase()}")
                                                     ) {
                                                         Box(contentAlignment = Alignment.Center) {
                                                             Text(
@@ -1292,7 +1322,7 @@ fun FirstAuthScreen(
                                                 }
                                             }
                                             Text(
-                                                text = "Tap Customer, Driver, or Admin above to auto-fill credentials.",
+                                                text = "Tap Customer, Driver, Seller, or Admin above to auto-fill credentials.",
                                                 style = MaterialTheme.typography.labelSmall.copy(color = TimeboundTextSecondary),
                                                 textAlign = TextAlign.Center,
                                                 modifier = Modifier.fillMaxWidth()

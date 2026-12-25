@@ -226,6 +226,8 @@ const OWNER_EMAIL = "akarshsrivastava088@gmail.com";
 const OWNER_UID = "owner_uid_001";
 const SUPPLY_UID = "supply_uid_001";
 const OPS_UID = "ops_uid_001";
+const SELLER_UID = "seller_uid_001";
+const OTHER_SELLER_UID = "seller_uid_002";
 const VENDOR_UID = "vendor_uid_001";
 const OTHER_VENDOR_UID = "vendor_uid_002";
 
@@ -236,7 +238,7 @@ function ownerCtx() {
   });
 }
 
-async function seedRoles({ supply = true, ops = true, adminUid = null } = {}) {
+async function seedRoles({ supply = true, ops = true, sellers = true, adminUid = null } = {}) {
   const past = new Date(Date.now() - 10000);
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
@@ -259,6 +261,32 @@ async function seedRoles({ supply = true, ops = true, adminUid = null } = {}) {
         email: "ops@timebound.in",
         displayName: "Ops Executive",
         role: "OPERATIONS",
+        active: true,
+        assignedByUid: OWNER_UID,
+        assignedByName: "Owner",
+        createdAt: past,
+        updatedAt: past,
+      });
+    }
+    if (sellers) {
+      await db.collection("roles").doc(SELLER_UID).set({
+        userId: SELLER_UID,
+        email: "seller1@timebound.in",
+        displayName: "Rohit Sharma",
+        employeeId: "EMP-SL-101",
+        role: "SELLER",
+        active: true,
+        assignedByUid: OWNER_UID,
+        assignedByName: "Owner",
+        createdAt: past,
+        updatedAt: past,
+      });
+      await db.collection("roles").doc(OTHER_SELLER_UID).set({
+        userId: OTHER_SELLER_UID,
+        email: "seller2@timebound.in",
+        displayName: "Neha Verma",
+        employeeId: "EMP-SL-102",
+        role: "SELLER",
         active: true,
         assignedByUid: OWNER_UID,
         assignedByName: "Owner",
@@ -302,6 +330,25 @@ function newLeadPayload(leadId, vendorUid = VENDOR_UID, nowOffsetMs = 3000) {
     materialDescription: "Palletized LED monitors",
     weightTons: 12.5,
     preferredLoadingDate: "2027-01-10",
+    pickupDate: "2027-01-10",
+    pickupTime: "09:30",
+    pickupDateTimeIso: "2027-01-10T09:30:00+05:30",
+    pickupContactName: "Rajesh Kumar",
+    pickupContactMobile: "9876543211",
+    deliveryDate: "2027-01-12",
+    deliveryTime: "18:00",
+    deliveryDateTimeIso: "2027-01-12T18:00:00+05:30",
+    deliveryContactName: "Anil Gupta",
+    deliveryContactMobile: "9876543212",
+    numberOfVehicles: 2,
+    quantityDescription: "40 pallets",
+    loadingInstructions: "Use forklift at Bay 2",
+    unloadingInstructions: "Call security 1 hour prior",
+    specialRequirements: "Tarpaulin required",
+    gstNumber: "07ABCDE1234F1Z5",
+    supportingDocName: "eway_bill_500101.pdf",
+    additionalRemarks: "Priority dispatch",
+    sellerResponseStatus: "UNASSIGNED",
     distanceKm: 520,
     leadStatus: "NEW_LEAD",
     rateStatus: "RATE_PENDING",
@@ -724,4 +771,166 @@ test("rate_history and audit_logs are append-only and vendor read-denied", async
   await assertFails(histRef.update({ remarks: "rewritten" }));
   await assertFails(histRef.delete());
 });
+
+test("Mandatory schedule fields enforced on FTL lead creation", async () => {
+  await seedRoles();
+  const vendorDb = testEnv.authenticatedContext(VENDOR_UID).firestore();
+  const leadId = "lead_missing_sched";
+  const incomplete = newLeadPayload(leadId);
+  delete incomplete.pickupDate;
+  await assertFails(vendorDb.collection("ftl_leads").doc(leadId).set(incomplete));
+
+  const missingDelivery = newLeadPayload("lead_missing_del");
+  delete missingDelivery.deliveryTime;
+  await assertFails(vendorDb.collection("ftl_leads").doc("lead_missing_del").set(missingDelivery));
+});
+
+test("Seller RBAC, Owner assignment/reassignment, and append-only assignment_history", async () => {
+  await seedRoles();
+  const vendorDb = testEnv.authenticatedContext(VENDOR_UID).firestore();
+  const ownerDb = ownerCtx().firestore();
+  const seller1Db = testEnv.authenticatedContext(SELLER_UID).firestore();
+  const seller2Db = testEnv.authenticatedContext(OTHER_SELLER_UID).firestore();
+  const leadId = "lead_seller_001";
+  const nowMinus1s = new Date(Date.now() - 1000);
+
+  await assertSucceeds(vendorDb.collection("ftl_leads").doc(leadId).set(newLeadPayload(leadId)));
+
+  // Unassigned lead is invisible to both sellers
+  await assertFails(seller1Db.collection("ftl_leads").doc(leadId).get());
+  await assertFails(seller1Db.collection("ftl_leads").get());
+
+  // Seller cannot self-assign lead
+  await assertFails(
+    seller1Db.collection("ftl_leads").doc(leadId).update({
+      assignedSellerUid: SELLER_UID,
+      assignedSellerName: "Rohit Sharma",
+      assignedByUid: SELLER_UID,
+      sellerResponseStatus: "PENDING",
+      leadStatus: "SELLER_ASSIGNED",
+      updatedAt: nowMinus1s,
+    })
+  );
+
+  // Owner assigns lead to Seller 1 and writes immutable assignment_history
+  await assertSucceeds(
+    ownerDb.collection("ftl_leads").doc(leadId).update({
+      assignedSellerUid: SELLER_UID,
+      assignedSellerName: "Rohit Sharma",
+      assignedSellerEmployeeId: "EMP-SL-101",
+      assignedByUid: OWNER_UID,
+      assignedByName: "Owner",
+      assignedAt: nowMinus1s,
+      assignmentReason: "North lane owner",
+      sellerResponseStatus: "PENDING",
+      leadStatus: "SELLER_ASSIGNED",
+      updatedAt: nowMinus1s,
+    })
+  );
+  const assignEvtRef = ownerDb.collection("ftl_leads").doc(leadId).collection("assignment_history").doc("evt_assign_1");
+  await assertSucceeds(
+    assignEvtRef.set({
+      leadId,
+      newSellerUid: SELLER_UID,
+      newSellerName: "Rohit Sharma",
+      newSellerEmployeeId: "EMP-SL-101",
+      assignedByUid: OWNER_UID,
+      assignedByName: "Owner",
+      actionType: "ASSIGNED",
+      reason: "North lane owner",
+      assignedAt: nowMinus1s,
+    })
+  );
+
+  // assignment_history is append-only (no update or delete)
+  await assertFails(assignEvtRef.update({ reason: "tampered" }));
+  await assertFails(assignEvtRef.delete());
+
+  // Assigned Seller 1 can read lead, list own leads, and read assignment_history; Seller 2 DENIED
+  await assertSucceeds(seller1Db.collection("ftl_leads").doc(leadId).get());
+  await assertSucceeds(seller1Db.collection("ftl_leads").where("assignedSellerUid", "==", SELLER_UID).get());
+  await assertSucceeds(seller1Db.collection("ftl_leads").doc(leadId).collection("assignment_history").get());
+  await assertFails(seller2Db.collection("ftl_leads").doc(leadId).get());
+  await assertFails(seller2Db.collection("ftl_leads").where("assignedSellerUid", "==", SELLER_UID).get());
+  await assertFails(seller2Db.collection("ftl_leads").doc(leadId).collection("assignment_history").get());
+
+  // Seller 1 CANNOT read internal_rates or rate_history or alter rate fields
+  await assertFails(seller1Db.collection("ftl_leads").doc(leadId).collection("internal_rates").get());
+  await assertFails(seller1Db.collection("ftl_leads").doc(leadId).collection("rate_history").get());
+  await assertFails(
+    seller1Db.collection("ftl_leads").doc(leadId).update({
+      sharedTotalAmount: 1000,
+      updatedAt: nowMinus1s,
+    })
+  );
+
+  // Seller reject without mandatory reason fails
+  await assertFails(
+    seller1Db.collection("ftl_leads").doc(leadId).update({
+      sellerResponseStatus: "REJECTED",
+      sellerResponseNote: "",
+      sellerRespondedAt: nowMinus1s,
+      leadStatus: "SELLER_REJECTED",
+      updatedAt: nowMinus1s,
+    })
+  );
+
+  // Seller 1 accepts lead & writes allowed audit action
+  await assertSucceeds(
+    seller1Db.collection("ftl_leads").doc(leadId).update({
+      sellerResponseStatus: "ACCEPTED",
+      sellerResponseNote: "Confirmed with vendor",
+      sellerRespondedAt: nowMinus1s,
+      leadStatus: "SELLER_ACCEPTED",
+      updatedAt: nowMinus1s,
+    })
+  );
+  await assertSucceeds(
+    seller1Db.collection("audit_logs").doc("log_seller_accept").set({
+      actorUid: SELLER_UID,
+      actorName: "Rohit Sharma",
+      actorRole: "SELLER",
+      action: "SELLER_ACCEPTED",
+      entityType: "FTL_LEAD",
+      entityRef: "TB-FTL-500101",
+      details: "Seller accepted assigned lead",
+      createdAt: nowMinus1s,
+    })
+  );
+
+  // Owner reassigns lead to Seller 2; Seller 1 loses access and Seller 2 gains access
+  await assertSucceeds(
+    ownerDb.collection("ftl_leads").doc(leadId).update({
+      assignedSellerUid: OTHER_SELLER_UID,
+      assignedSellerName: "Neha Verma",
+      assignedSellerEmployeeId: "EMP-SL-102",
+      assignedByUid: OWNER_UID,
+      assignedByName: "Owner",
+      assignedAt: nowMinus1s,
+      assignmentReason: "Capacity balancing",
+      sellerResponseStatus: "PENDING",
+      leadStatus: "SELLER_ASSIGNED",
+      updatedAt: nowMinus1s,
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("ftl_leads").doc(leadId).collection("assignment_history").doc("evt_reassign_2").set({
+      leadId,
+      previousSellerUid: SELLER_UID,
+      previousSellerName: "Rohit Sharma",
+      previousSellerEmployeeId: "EMP-SL-101",
+      newSellerUid: OTHER_SELLER_UID,
+      newSellerName: "Neha Verma",
+      newSellerEmployeeId: "EMP-SL-102",
+      assignedByUid: OWNER_UID,
+      assignedByName: "Owner",
+      actionType: "REASSIGNED",
+      reason: "Capacity balancing",
+      assignedAt: nowMinus1s,
+    })
+  );
+  await assertFails(seller1Db.collection("ftl_leads").doc(leadId).get());
+  await assertSucceeds(seller2Db.collection("ftl_leads").doc(leadId).get());
+});
+
 

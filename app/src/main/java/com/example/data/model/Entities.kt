@@ -8,15 +8,18 @@ import androidx.room.PrimaryKey
 object UserRole {
     const val CUSTOMER = "CUSTOMER"
     const val DRIVER = "DRIVER"
+    const val SELLER = "SELLER"
     const val SUPPLY_TEAM = "SUPPLY_TEAM"
     const val OWNER = "OWNER"
     const val ADMIN = "ADMIN"
     const val SUPER_ADMIN = "SUPER_ADMIN"
     const val OPERATIONS = "OPERATIONS"
 
-    fun isStaffRole(role: String): Boolean = role in setOf(OWNER, SUPER_ADMIN, ADMIN, SUPPLY_TEAM, OPERATIONS)
+    fun isStaffRole(role: String): Boolean = role in setOf(OWNER, SUPER_ADMIN, ADMIN, SUPPLY_TEAM, OPERATIONS, SELLER)
     fun isSupplyOrApprover(role: String): Boolean = role in setOf(OWNER, SUPER_ADMIN, ADMIN, SUPPLY_TEAM)
     fun isApprover(role: String): Boolean = role in setOf(OWNER, SUPER_ADMIN, ADMIN)
+    fun isSeller(role: String): Boolean = role == SELLER
+    fun isOpsOrApprover(role: String): Boolean = role in setOf(OWNER, SUPER_ADMIN, ADMIN, SUPPLY_TEAM, OPERATIONS)
 }
 
 object ApplicationStatus {
@@ -109,6 +112,8 @@ data class UserEntity(
     val accountsEmail: String = "",
     val kycCompleted: Boolean = false,
     val walletBalance: Double = 2450.0,
+    val employeeId: String = "",
+    val isActive: Boolean = true,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
@@ -459,8 +464,26 @@ object RateStatus {
     }
 }
 
+object SellerResponseStatus {
+    const val UNASSIGNED = "UNASSIGNED"
+    const val PENDING = "PENDING"
+    const val ACCEPTED = "ACCEPTED"
+    const val REJECTED = "REJECTED"
+
+    fun label(status: String): String = when (status) {
+        UNASSIGNED -> "Unassigned"
+        PENDING -> "Awaiting Acceptance"
+        ACCEPTED -> "Accepted"
+        REJECTED -> "Rejected"
+        else -> status
+    }
+}
+
 object FtlLeadStatus {
     const val NEW_LEAD = "NEW_LEAD"
+    const val SELLER_ASSIGNED = "SELLER_ASSIGNED"
+    const val SELLER_ACCEPTED = "SELLER_ACCEPTED"
+    const val SELLER_REJECTED = "SELLER_REJECTED"
     const val RATE_PENDING = "RATE_PENDING"
     const val SUPPLY_REVIEW = "SUPPLY_REVIEW"
     const val RATE_ENTERED = "RATE_ENTERED"
@@ -496,13 +519,22 @@ object FtlLeadStatus {
         ORDER_COMPLETED
     )
 
+    val COMPLETED_STATES = setOf(
+        DELIVERED,
+        POD_SUBMITTED,
+        ORDER_COMPLETED
+    )
+
     fun label(status: String): String = when (status) {
-        NEW_LEAD -> "New Lead"
-        RATE_PENDING -> "Rate Pending"
+        NEW_LEAD -> "New Lead - Unassigned"
+        SELLER_ASSIGNED -> "Seller Assigned"
+        SELLER_ACCEPTED -> "Seller Accepted"
+        SELLER_REJECTED -> "Seller Rejected - Reassign"
+        RATE_PENDING -> "Supply Team Rate Pending"
         SUPPLY_REVIEW -> "Supply Review"
         RATE_ENTERED -> "Rate Entered"
         PENDING_APPROVAL -> "Pending Approval"
-        RATE_FINALISED -> "Rate Finalised"
+        RATE_FINALISED -> "Rate Approved"
         RATE_SHARED -> "Rate Shared"
         NEGOTIATION -> "Negotiation"
         ORDER_CONFIRMED -> "Order Confirmed"
@@ -549,6 +581,7 @@ data class FtlSettingsEntity(
         Index(value = ["bookingRef"], unique = true),
         Index(value = ["idempotencyKey"], unique = true),
         Index(value = ["vendorUserId"]),
+        Index(value = ["assignedSellerUserId"]),
         Index(value = ["leadStatus"]),
         Index(value = ["rateStatus"])
     ]
@@ -560,22 +593,57 @@ data class FtlLeadEntity(
     val vendorUserId: Long,
     val vendorName: String = "",
     val vendorCompany: String = "",
+    val createdByName: String = "",
     val originCity: String,
     val originAddress: String = "",
+    val pickupDate: String = "",
+    val pickupTime: String = "",
+    val pickupDateTimeIso: String = "",
+    val pickupDateTimeEpochMs: Long? = null,
+    val pickupContactName: String = "",
+    val pickupContactMobile: String = "",
     val destCity: String,
     val destState: String = "",
     val destAddress: String = "",
+    val deliveryDate: String = "",
+    val deliveryTime: String = "",
+    val deliveryDateTimeIso: String = "",
+    val deliveryDateTimeEpochMs: Long? = null,
+    val deliveryContactName: String = "",
+    val deliveryContactMobile: String = "",
     val extraLoadingStops: String = "",
     val extraUnloadingStops: String = "",
     val vehicleTypeName: String,
+    val numberOfVehicles: Int = 1,
     val goodsName: String,
     val materialDescription: String = "",
+    val quantityDescription: String = "",
     val weightTons: Double = 0.0,
+    val loadingInstructions: String = "",
+    val unloadingInstructions: String = "",
+    val specialRequirements: String = "",
+    val gstNumber: String = "",
+    val supportingDocName: String = "",
+    val supportingDocUri: String = "",
+    val additionalRemarks: String = "",
     val preferredLoadingDate: String = "",
     val distanceKm: Int,
     val leadStatus: String = FtlLeadStatus.NEW_LEAD,
     val rateStatus: String = RateStatus.RATE_PENDING,
     val activeRevisionNumber: Int = 0,
+    // Seller / Employee Assignment fields
+    val assignedSellerUserId: Long? = null,
+    val assignedSellerName: String? = null,
+    val assignedSellerEmployeeId: String? = null,
+    val assignedByUserId: Long? = null,
+    val assignedByName: String? = null,
+    val assignedAt: Long? = null,
+    val assignmentReason: String? = null,
+    val sellerResponseStatus: String = SellerResponseStatus.UNASSIGNED,
+    val sellerRespondedAt: Long? = null,
+    val sellerResponseNote: String = "",
+    val sellerProgressNote: String = "",
+    val sellerLastActionAt: Long? = null,
     // Public shared quotation snapshot (populated ONLY when Supply Team explicitly shares an approved rate)
     val sharedRevisionNumber: Int? = null,
     val sharedFreightRate: Double? = null,
@@ -661,6 +729,36 @@ data class FtlRateHistoryEntity(
     val createdAt: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "ftl_assignment_history",
+    foreignKeys = [
+        ForeignKey(
+            entity = FtlLeadEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["leadId"],
+            onDelete = ForeignKey.RESTRICT
+        )
+    ],
+    indices = [Index(value = ["leadId"]), Index(value = ["createdAt"])]
+)
+data class FtlAssignmentHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val leadId: Long,
+    val previousSellerUserId: Long? = null,
+    val previousSellerName: String? = null,
+    val previousSellerEmployeeId: String? = null,
+    val newSellerUserId: Long? = null,
+    val newSellerName: String? = null,
+    val newSellerEmployeeId: String? = null,
+    val actorUserId: Long,
+    val actorName: String,
+    val actorRole: String,
+    val eventType: String, // ASSIGNED, REASSIGNED, SELLER_ACCEPTED, SELLER_REJECTED, SENT_TO_SUPPLY, SELLER_PROGRESS, SELLER_CONFIRMED
+    val reason: String = "",
+    val isReassignment: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 /**
  * Sanitized vendor/customer view model. Guarantees zero exposure of internal notes,
  * draft rates, cost calculations, or unapproved proposals.
@@ -670,17 +768,35 @@ data class FtlVendorLeadView(
     val bookingRef: String,
     val originCity: String,
     val originAddress: String,
+    val pickupDate: String = "",
+    val pickupTime: String = "",
+    val pickupDateTimeIso: String = "",
+    val pickupContactName: String = "",
+    val pickupContactMobile: String = "",
     val destCity: String,
     val destState: String,
+    val destAddress: String = "",
+    val deliveryDate: String = "",
+    val deliveryTime: String = "",
+    val deliveryDateTimeIso: String = "",
+    val deliveryContactName: String = "",
+    val deliveryContactMobile: String = "",
     val extraLoadingStops: List<String>,
     val extraUnloadingStops: List<String>,
     val vehicleTypeName: String,
+    val numberOfVehicles: Int = 1,
     val goodsName: String,
     val materialDescription: String,
+    val quantityDescription: String = "",
     val weightTons: Double,
+    val gstNumber: String = "",
+    val supportingDocName: String = "",
+    val additionalRemarks: String = "",
     val preferredLoadingDate: String,
     val distanceKm: Int,
+    val leadStatus: String,
     val displayStatus: String,
+    val assignedSellerName: String? = null,
     val rateVisible: Boolean,
     val sharedFreightRate: Double?,
     val sharedAdditionalCharges: Double?,
@@ -705,6 +821,7 @@ fun FtlLeadEntity.toVendorView(): FtlVendorLeadView {
         (leadStatus == FtlLeadStatus.SUPPLY_REVIEW && sharedTotalAmount != null)) &&
         sharedTotalAmount != null && sharedTotalAmount > 0.0
     val safeDisplayStatus = when {
+        leadStatus == FtlLeadStatus.SELLER_REJECTED -> "Assigning Coordinator"
         leadStatus in setOf(FtlLeadStatus.RATE_ENTERED, FtlLeadStatus.PENDING_APPROVAL, FtlLeadStatus.RATE_FINALISED) ->
             "Under Supply Review"
         else -> FtlLeadStatus.label(leadStatus)
@@ -714,17 +831,35 @@ fun FtlLeadEntity.toVendorView(): FtlVendorLeadView {
         bookingRef = bookingRef,
         originCity = originCity,
         originAddress = originAddress,
+        pickupDate = pickupDate,
+        pickupTime = pickupTime,
+        pickupDateTimeIso = pickupDateTimeIso,
+        pickupContactName = pickupContactName,
+        pickupContactMobile = pickupContactMobile,
         destCity = destCity,
         destState = destState,
+        destAddress = destAddress,
+        deliveryDate = deliveryDate,
+        deliveryTime = deliveryTime,
+        deliveryDateTimeIso = deliveryDateTimeIso,
+        deliveryContactName = deliveryContactName,
+        deliveryContactMobile = deliveryContactMobile,
         extraLoadingStops = decodeStopList(extraLoadingStops),
         extraUnloadingStops = decodeStopList(extraUnloadingStops),
         vehicleTypeName = vehicleTypeName,
+        numberOfVehicles = numberOfVehicles,
         goodsName = goodsName,
         materialDescription = materialDescription,
+        quantityDescription = quantityDescription,
         weightTons = weightTons,
-        preferredLoadingDate = preferredLoadingDate,
+        gstNumber = gstNumber,
+        supportingDocName = supportingDocName,
+        additionalRemarks = additionalRemarks,
+        preferredLoadingDate = preferredLoadingDate.ifBlank { pickupDate },
         distanceKm = distanceKm,
+        leadStatus = leadStatus,
         displayStatus = safeDisplayStatus,
+        assignedSellerName = assignedSellerName?.takeIf { it.isNotBlank() },
         rateVisible = showQuote,
         sharedFreightRate = if (showQuote) sharedFreightRate else null,
         sharedAdditionalCharges = if (showQuote) sharedAdditionalCharges else null,
@@ -771,9 +906,9 @@ data class FtlDashboardMetrics(
             },
             negotiationsInProgress = leads.count {
                 it.leadStatus == FtlLeadStatus.NEGOTIATION ||
-                    it.vendorResponseStatus == VendorQuoteResponse.NEGOTIATION_REQUESTED &&
-                    it.leadStatus !in FtlLeadStatus.CONFIRMED_AND_ACTIVE &&
-                    it.leadStatus != FtlLeadStatus.CANCELLED
+                    (it.vendorResponseStatus == VendorQuoteResponse.NEGOTIATION_REQUESTED &&
+                        it.leadStatus !in FtlLeadStatus.CONFIRMED_AND_ACTIVE &&
+                        it.leadStatus != FtlLeadStatus.CANCELLED)
             },
             confirmedOrders = leads.count { it.leadStatus in FtlLeadStatus.CONFIRMED_AND_ACTIVE }
         )
@@ -805,4 +940,126 @@ data class FtlDashboardMetrics(
         )
     }
 }
+
+data class FtlOwnerMetrics(
+    val totalBookings: Int = 0,
+    val newBookingsToday: Int = 0,
+    val unassignedLeads: Int = 0,
+    val assignedLeads: Int = 0,
+    val acceptedBySellers: Int = 0,
+    val rejectedBySellers: Int = 0,
+    val awaitingRates: Int = 0,
+    val ratesAwaitingApproval: Int = 0,
+    val confirmedBookings: Int = 0,
+    val cancelledBookings: Int = 0,
+    val completedDeliveries: Int = 0
+) {
+    companion object {
+        fun fromLeads(leads: List<FtlLeadEntity>, nowMs: Long = System.currentTimeMillis()): FtlOwnerMetrics =
+            FtlOwnerMetrics(
+                totalBookings = leads.size,
+                newBookingsToday = leads.count { FtlScheduleUtils.isSameLocalDay(it.createdAt, nowMs) },
+                unassignedLeads = leads.count {
+                    (it.assignedSellerUserId == null || it.leadStatus == FtlLeadStatus.NEW_LEAD) &&
+                        it.leadStatus != FtlLeadStatus.CANCELLED
+                },
+                assignedLeads = leads.count {
+                    it.assignedSellerUserId != null && it.leadStatus != FtlLeadStatus.CANCELLED
+                },
+                acceptedBySellers = leads.count {
+                    it.sellerResponseStatus == SellerResponseStatus.ACCEPTED &&
+                        it.leadStatus != FtlLeadStatus.CANCELLED
+                },
+                rejectedBySellers = leads.count {
+                    it.leadStatus == FtlLeadStatus.SELLER_REJECTED ||
+                        it.sellerResponseStatus == SellerResponseStatus.REJECTED
+                },
+                awaitingRates = leads.count {
+                    it.rateStatus in setOf(RateStatus.RATE_PENDING, RateStatus.RATE_REJECTED) &&
+                        it.leadStatus != FtlLeadStatus.CANCELLED
+                },
+                ratesAwaitingApproval = leads.count {
+                    it.rateStatus == RateStatus.PENDING_APPROVAL &&
+                        it.leadStatus != FtlLeadStatus.CANCELLED
+                },
+                confirmedBookings = leads.count { it.leadStatus in FtlLeadStatus.CONFIRMED_AND_ACTIVE },
+                cancelledBookings = leads.count { it.leadStatus == FtlLeadStatus.CANCELLED },
+                completedDeliveries = leads.count { it.leadStatus in FtlLeadStatus.COMPLETED_STATES }
+            )
+    }
+}
+
+data class SellerPerformanceRow(
+    val sellerUserId: Long,
+    val sellerName: String,
+    val employeeId: String,
+    val assignedLeads: Int,
+    val acceptedLeads: Int,
+    val rejectedLeads: Int,
+    val confirmedBookings: Int,
+    val pendingLeads: Int,
+    val lastActivityAt: Long?,
+    val latestAssignedAt: Long?,
+    val currentProgressSummary: String
+) {
+    companion object {
+        fun compute(
+            sellers: List<UserEntity>,
+            leads: List<FtlLeadEntity>,
+            history: List<FtlAssignmentHistoryEntity>
+        ): List<SellerPerformanceRow> {
+            return sellers.map { seller ->
+                val activeLeads = leads.filter { it.assignedSellerUserId == seller.id }
+                val sellerEvents = history.filter {
+                    it.newSellerUserId == seller.id ||
+                        it.previousSellerUserId == seller.id ||
+                        it.actorUserId == seller.id
+                }
+                val everAssignedLeadIds = sellerEvents
+                    .filter { it.eventType in setOf("ASSIGNED", "REASSIGNED") && it.newSellerUserId == seller.id }
+                    .map { it.leadId }
+                    .toSet() + activeLeads.map { it.id }.toSet()
+                val acceptedCount = maxOf(
+                    activeLeads.count { it.sellerResponseStatus == SellerResponseStatus.ACCEPTED },
+                    sellerEvents.filter { it.eventType == "SELLER_ACCEPTED" && it.actorUserId == seller.id }
+                        .map { it.leadId }.distinct().size
+                )
+                val rejectedCount = sellerEvents
+                    .filter { it.eventType == "SELLER_REJECTED" && it.actorUserId == seller.id }
+                    .map { it.leadId }.distinct().size
+                val confirmedCount = activeLeads.count { it.leadStatus in FtlLeadStatus.CONFIRMED_AND_ACTIVE }
+                val pendingCount = activeLeads.count {
+                    it.leadStatus !in FtlLeadStatus.CONFIRMED_AND_ACTIVE &&
+                        it.leadStatus != FtlLeadStatus.CANCELLED &&
+                        it.leadStatus != FtlLeadStatus.SELLER_REJECTED
+                }
+                val lastActivity = (activeLeads.mapNotNull { it.sellerLastActionAt ?: it.updatedAt } +
+                    sellerEvents.map { it.createdAt }).maxOrNull()
+                val latestAssigned = (activeLeads.mapNotNull { it.assignedAt } +
+                    sellerEvents.filter { it.newSellerUserId == seller.id && it.eventType in setOf("ASSIGNED", "REASSIGNED") }
+                        .map { it.createdAt }).maxOrNull()
+                val latestLead = activeLeads.maxByOrNull { it.updatedAt }
+                val summary = if (latestLead != null) {
+                    "${latestLead.bookingRef}: ${FtlLeadStatus.label(latestLead.leadStatus)}"
+                } else {
+                    "No active leads"
+                }
+                SellerPerformanceRow(
+                    sellerUserId = seller.id,
+                    sellerName = seller.fullName,
+                    employeeId = seller.employeeId.ifBlank { "EMP-${seller.id}" },
+                    assignedLeads = everAssignedLeadIds.size,
+                    acceptedLeads = acceptedCount,
+                    rejectedLeads = rejectedCount,
+                    confirmedBookings = confirmedCount,
+                    pendingLeads = pendingCount,
+                    lastActivityAt = lastActivity,
+                    latestAssignedAt = latestAssigned,
+                    currentProgressSummary = summary
+                )
+            }
+        }
+    }
+}
+
 

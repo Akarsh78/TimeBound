@@ -47,6 +47,7 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
             UserRole.ADMIN,
             UserRole.SUPPLY_TEAM,
             UserRole.OPERATIONS,
+            UserRole.SELLER,
             UserRole.DRIVER,
             UserRole.CUSTOMER
         )
@@ -142,7 +143,8 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
         targetEmail: String,
         targetDisplayName: String,
         role: String,
-        active: Boolean
+        active: Boolean,
+        employeeId: String = ""
     ): Result<Unit> {
         val cleanUid = targetUid.trim()
         val path = "roles/$cleanUid"
@@ -166,6 +168,7 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
                     put("userId", cleanUid)
                     if (targetEmail.isNotBlank()) put("email", targetEmail.trim().take(160))
                     if (targetDisplayName.isNotBlank()) put("displayName", targetDisplayName.trim().take(100))
+                    if (employeeId.isNotBlank()) put("employeeId", employeeId.trim().take(40))
                     put("role", role)
                     put("active", active)
                     put("assignedByUid", actorUid)
@@ -179,6 +182,7 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
                     put("userId", cleanUid)
                     if (targetEmail.isNotBlank()) put("email", targetEmail.trim().take(160))
                     if (targetDisplayName.isNotBlank()) put("displayName", targetDisplayName.trim().take(100))
+                    if (employeeId.isNotBlank()) put("employeeId", employeeId.trim().take(40))
                     put("role", role)
                     put("active", active)
                     put("assignedByUid", actorUid)
@@ -391,7 +395,25 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
         materialDescription: String,
         weightTons: Double,
         preferredLoadingDate: String,
-        distanceKm: Int
+        distanceKm: Int,
+        pickupDate: String = "",
+        pickupTime: String = "",
+        pickupDateTimeIso: String = "",
+        pickupContactName: String = "",
+        pickupContactMobile: String = "",
+        deliveryDate: String = "",
+        deliveryTime: String = "",
+        deliveryDateTimeIso: String = "",
+        deliveryContactName: String = "",
+        deliveryContactMobile: String = "",
+        numberOfVehicles: Int = 1,
+        quantityDescription: String = "",
+        loadingInstructions: String = "",
+        unloadingInstructions: String = "",
+        specialRequirements: String = "",
+        gstNumber: String = "",
+        supportingDocName: String = "",
+        additionalRemarks: String = ""
     ): Result<String> {
         val safeKey = idempotencyKey.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128)
         val path = "ftl_leads/$safeKey"
@@ -402,6 +424,11 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
             }
             if (originCity.isBlank() || destCity.isBlank()) {
                 throw IllegalArgumentException("Origin and destination cities are required.")
+            }
+            if (pickupDate.isBlank() || pickupTime.isBlank() || pickupDateTimeIso.isBlank() ||
+                deliveryDate.isBlank() || deliveryTime.isBlank() || deliveryDateTimeIso.isBlank()
+            ) {
+                throw IllegalArgumentException("Pickup and delivery date/time are mandatory for FTL bookings.")
             }
             val leadRef = db.collection("ftl_leads").document(safeKey)
             val existing = leadRef.get().await()
@@ -431,6 +458,25 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
                 if (materialDescription.isNotBlank()) put("materialDescription", materialDescription.trim().take(500))
                 if (weightTons > 0.0 && weightTons.isFinite()) put("weightTons", weightTons.coerceIn(0.0, 500.0))
                 if (preferredLoadingDate.isNotBlank()) put("preferredLoadingDate", preferredLoadingDate.trim().take(30))
+                put("pickupDate", pickupDate.trim().take(20))
+                put("pickupTime", pickupTime.trim().take(16))
+                put("pickupDateTimeIso", pickupDateTimeIso.trim().take(40))
+                if (pickupContactName.isNotBlank()) put("pickupContactName", pickupContactName.trim().take(100))
+                if (pickupContactMobile.isNotBlank()) put("pickupContactMobile", pickupContactMobile.trim().take(20))
+                put("deliveryDate", deliveryDate.trim().take(20))
+                put("deliveryTime", deliveryTime.trim().take(16))
+                put("deliveryDateTimeIso", deliveryDateTimeIso.trim().take(40))
+                if (deliveryContactName.isNotBlank()) put("deliveryContactName", deliveryContactName.trim().take(100))
+                if (deliveryContactMobile.isNotBlank()) put("deliveryContactMobile", deliveryContactMobile.trim().take(20))
+                put("numberOfVehicles", numberOfVehicles.coerceIn(1, 100).toLong())
+                if (quantityDescription.isNotBlank()) put("quantityDescription", quantityDescription.trim().take(160))
+                if (loadingInstructions.isNotBlank()) put("loadingInstructions", loadingInstructions.trim().take(500))
+                if (unloadingInstructions.isNotBlank()) put("unloadingInstructions", unloadingInstructions.trim().take(500))
+                if (specialRequirements.isNotBlank()) put("specialRequirements", specialRequirements.trim().take(500))
+                if (gstNumber.isNotBlank()) put("gstNumber", gstNumber.trim().take(20))
+                if (supportingDocName.isNotBlank()) put("supportingDocName", supportingDocName.trim().take(180))
+                if (additionalRemarks.isNotBlank()) put("additionalRemarks", additionalRemarks.trim().take(1000))
+                put("sellerResponseStatus", "UNASSIGNED")
                 put("distanceKm", distanceKm.coerceIn(1, 10000).toLong())
                 put("leadStatus", FtlLeadStatus.NEW_LEAD)
                 put("rateStatus", RateStatus.RATE_PENDING)
@@ -1042,6 +1088,253 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
                     "entityType" to "FTL_LEAD",
                     "entityRef" to bookingRef.take(80),
                     "details" to "${FtlLeadStatus.label(current)} -> ${FtlLeadStatus.label(nextStatus)}. ${remarks.trim()}".trim().take(1500),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Seller Streams & Actions ---
+    fun observeSellerLeads(sellerUid: String): Flow<List<CloudFtlLead>> = flow {
+        val path = "ftl_leads"
+        emitAll(
+            db.collection("ftl_leads")
+                .whereEqualTo("assignedSellerUid", sellerUid)
+                .orderBy("updatedAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CloudFtlLead::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                    if (fe == null && error is CancellationException) throw error
+                    handleFirestoreError(fe ?: error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    fun observeAssignmentHistory(leadId: String): Flow<List<CloudFtlAssignmentEvent>> = flow {
+        val path = "ftl_leads/$leadId/assignment_history"
+        emitAll(
+            db.collection("ftl_leads").document(leadId).collection("assignment_history")
+                .orderBy("assignedAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CloudFtlAssignmentEvent::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                    if (fe == null && error is CancellationException) throw error
+                    handleFirestoreError(fe ?: error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun assignSellerToLead(
+        leadId: String,
+        sellerUid: String,
+        sellerName: String,
+        sellerEmployeeId: String,
+        reason: String
+    ): Result<Unit> {
+        val path = "ftl_leads/$leadId"
+        return try {
+            val (uid, name, _) = requireSignedInUser()
+            val role = resolveEffectiveRole(uid)
+            if (role !in setOf(UserRole.OWNER, UserRole.SUPER_ADMIN, UserRole.ADMIN)) {
+                throw SecurityException("Only Owner or Admin can assign Sellers to FTL leads.")
+            }
+            val leadRef = db.collection("ftl_leads").document(leadId)
+            val snap = leadRef.get().await()
+            if (!snap.exists()) throw IllegalStateException("FTL lead not found.")
+            val prevSellerUid = snap.getString("assignedSellerUid")
+            val prevSellerName = snap.getString("assignedSellerName") ?: ""
+            val prevEmpId = snap.getString("assignedSellerEmployeeId") ?: ""
+            val bookingRef = snap.getString("bookingRef") ?: leadId
+            val currentLeadStatus = snap.getString("leadStatus") ?: FtlLeadStatus.NEW_LEAD
+            val isReassignment = !prevSellerUid.isNullOrBlank()
+            val nextLeadStatus = if (currentLeadStatus in setOf(
+                    FtlLeadStatus.NEW_LEAD,
+                    FtlLeadStatus.SELLER_ASSIGNED,
+                    FtlLeadStatus.SELLER_ACCEPTED,
+                    FtlLeadStatus.SELLER_REJECTED
+                )
+            ) FtlLeadStatus.SELLER_ASSIGNED else currentLeadStatus
+            val actionType = if (isReassignment) "REASSIGNED" else "ASSIGNED"
+
+            val batch = db.batch()
+            batch.update(
+                leadRef,
+                mapOf(
+                    "assignedSellerUid" to sellerUid.trim(),
+                    "assignedSellerName" to sellerName.trim().take(120),
+                    "assignedSellerEmployeeId" to sellerEmployeeId.trim().take(40),
+                    "assignedByUid" to uid,
+                    "assignedByName" to name.take(120),
+                    "assignedAt" to FieldValue.serverTimestamp(),
+                    "assignmentReason" to reason.trim().take(1000),
+                    "sellerResponseStatus" to "PENDING",
+                    "sellerResponseNote" to "",
+                    "leadStatus" to nextLeadStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            val eventPayload = buildMap<String, Any> {
+                put("leadId", leadId)
+                if (!prevSellerUid.isNullOrBlank()) put("previousSellerUid", prevSellerUid)
+                if (prevSellerName.isNotBlank()) put("previousSellerName", prevSellerName.take(120))
+                if (prevEmpId.isNotBlank()) put("previousSellerEmployeeId", prevEmpId.take(40))
+                put("newSellerUid", sellerUid.trim())
+                put("newSellerName", sellerName.trim().take(120))
+                if (sellerEmployeeId.isNotBlank()) put("newSellerEmployeeId", sellerEmployeeId.trim().take(40))
+                put("assignedByUid", uid)
+                put("assignedByName", name.take(120))
+                put("actionType", actionType)
+                if (reason.isNotBlank()) put("reason", reason.trim().take(1000))
+                put("assignedAt", FieldValue.serverTimestamp())
+            }
+            batch.set(leadRef.collection("assignment_history").document(), eventPayload)
+            batch.set(
+                db.collection("audit_logs").document(),
+                mapOf(
+                    "actorUid" to uid,
+                    "actorName" to name.take(100),
+                    "actorRole" to role,
+                    "action" to "SELLER_$actionType",
+                    "entityType" to "FTL_LEAD",
+                    "entityRef" to bookingRef.take(80),
+                    "details" to "$actionType to $sellerName ($sellerEmployeeId). ${reason.trim()}".trim().take(1500),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sellerRespondToLead(
+        leadId: String,
+        accept: Boolean,
+        reason: String
+    ): Result<Unit> {
+        val path = "ftl_leads/$leadId"
+        return try {
+            val (uid, name, _) = requireSignedInUser()
+            val role = resolveEffectiveRole(uid)
+            if (role != UserRole.SELLER) {
+                throw SecurityException("Only assigned Sellers can respond to Seller assignments.")
+            }
+            if (!accept && reason.trim().length < 4) {
+                throw IllegalArgumentException("Provide a mandatory rejection reason.")
+            }
+            val leadRef = db.collection("ftl_leads").document(leadId)
+            val snap = leadRef.get().await()
+            if (!snap.exists()) throw IllegalStateException("FTL lead not found.")
+            if (snap.getString("assignedSellerUid") != uid) {
+                throw SecurityException("Access denied. Lead is not assigned to you.")
+            }
+            val bookingRef = snap.getString("bookingRef") ?: leadId
+            val action = if (accept) "SELLER_ACCEPTED" else "SELLER_REJECTED"
+            val batch = db.batch()
+            batch.update(
+                leadRef,
+                mapOf(
+                    "sellerResponseStatus" to if (accept) "ACCEPTED" else "REJECTED",
+                    "sellerResponseNote" to reason.trim().take(1000),
+                    "sellerRespondedAt" to FieldValue.serverTimestamp(),
+                    "sellerLastActionAt" to FieldValue.serverTimestamp(),
+                    "leadStatus" to if (accept) FtlLeadStatus.SELLER_ACCEPTED else FtlLeadStatus.SELLER_REJECTED,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                db.collection("audit_logs").document(),
+                mapOf(
+                    "actorUid" to uid,
+                    "actorName" to name.take(100),
+                    "actorRole" to role,
+                    "action" to action,
+                    "entityType" to "FTL_LEAD",
+                    "entityRef" to bookingRef.take(80),
+                    "details" to reason.trim().take(1500).ifBlank { action },
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sellerUpdateProgress(
+        leadId: String,
+        progressNote: String,
+        sendToSupply: Boolean = false,
+        confirmBooking: Boolean = false
+    ): Result<Unit> {
+        val path = "ftl_leads/$leadId"
+        return try {
+            val (uid, name, _) = requireSignedInUser()
+            val role = resolveEffectiveRole(uid)
+            if (role != UserRole.SELLER) {
+                throw SecurityException("Only assigned Sellers can update Seller progress.")
+            }
+            val leadRef = db.collection("ftl_leads").document(leadId)
+            val snap = leadRef.get().await()
+            if (!snap.exists()) throw IllegalStateException("FTL lead not found.")
+            if (snap.getString("assignedSellerUid") != uid) {
+                throw SecurityException("Access denied. Lead is not assigned to you.")
+            }
+            val bookingRef = snap.getString("bookingRef") ?: leadId
+            val currentStatus = snap.getString("leadStatus") ?: FtlLeadStatus.SELLER_ACCEPTED
+            val nextStatus = when {
+                confirmBooking -> FtlLeadStatus.ORDER_CONFIRMED
+                sendToSupply -> FtlLeadStatus.RATE_PENDING
+                else -> currentStatus
+            }
+            val action = when {
+                confirmBooking -> "SELLER_BOOKING_CONFIRMED"
+                sendToSupply -> "SELLER_SENT_TO_SUPPLY"
+                else -> "SELLER_PROGRESS_UPDATED"
+            }
+            val batch = db.batch()
+            batch.update(
+                leadRef,
+                mapOf(
+                    "leadStatus" to nextStatus,
+                    "sellerProgressNote" to progressNote.trim().take(1000),
+                    "sellerLastActionAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                db.collection("audit_logs").document(),
+                mapOf(
+                    "actorUid" to uid,
+                    "actorName" to name.take(100),
+                    "actorRole" to role,
+                    "action" to action,
+                    "entityType" to "FTL_LEAD",
+                    "entityRef" to bookingRef.take(80),
+                    "details" to progressNote.trim().take(1500).ifBlank { action },
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             )

@@ -18,6 +18,7 @@ data class CloudRoleAssignment(
     val email: String = "",
     val displayName: String = "",
     val role: String = "CUSTOMER",
+    val employeeId: String = "",
     val active: Boolean = true,
     val assignedByUid: String = "",
     val assignedByName: String = "",
@@ -67,6 +68,40 @@ data class CloudFtlLead(
     val weightTons: Double = 0.0,
     val preferredLoadingDate: String = "",
     val distanceKm: Long = 0L,
+    // Module 1: Complete Pickup Schedule & Contact
+    val pickupDate: String = "",
+    val pickupTime: String = "",
+    val pickupDateTimeIso: String = "",
+    val pickupContactName: String = "",
+    val pickupContactMobile: String = "",
+    // Module 1: Complete Delivery Schedule & Contact
+    val deliveryDate: String = "",
+    val deliveryTime: String = "",
+    val deliveryDateTimeIso: String = "",
+    val deliveryContactName: String = "",
+    val deliveryContactMobile: String = "",
+    // Module 1: Load & Additional Info
+    val numberOfVehicles: Long = 1L,
+    val quantityDescription: String = "",
+    val loadingInstructions: String = "",
+    val unloadingInstructions: String = "",
+    val specialRequirements: String = "",
+    val gstNumber: String = "",
+    val supportingDocName: String = "",
+    val additionalRemarks: String = "",
+    // Module 2 & 3: Seller Assignment & Workflow
+    val assignedSellerUid: String? = null,
+    val assignedSellerName: String = "",
+    val assignedSellerEmployeeId: String = "",
+    val assignedByUid: String? = null,
+    val assignedByName: String = "",
+    val assignedAt: Timestamp? = null,
+    val assignmentReason: String = "",
+    val sellerResponseStatus: String = "UNASSIGNED",
+    val sellerResponseNote: String = "",
+    val sellerRespondedAt: Timestamp? = null,
+    val sellerProgressNote: String = "",
+    val sellerLastActionAt: Timestamp? = null,
     val leadStatus: String = "NEW_LEAD",
     val rateStatus: String = "RATE_PENDING",
     val activeRevisionNumber: Long = 0L,
@@ -161,4 +196,26 @@ data class CloudAuditLog(
     val entityRef: String = "",
     val details: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+/**
+ * Append-only seller assignment/reassignment history stored in
+ * /ftl_leads/{leadId}/assignment_history/{eventId}.
+ */
+@Keep
+@IgnoreExtraProperties
+data class CloudFtlAssignmentEvent(
+    @DocumentId val id: String = "",
+    val leadId: String = "",
+    val previousSellerUid: String? = null,
+    val previousSellerName: String = "",
+    val previousSellerEmployeeId: String = "",
+    val newSellerUid: String = "",
+    val newSellerName: String = "",
+    val newSellerEmployeeId: String = "",
+    val assignedByUid: String = "",
+    val assignedByName: String = "",
+    val actionType: String = "ASSIGNED",
+    val reason: String = "",
+    @ServerTimestamp val assignedAt: Timestamp? = null
 )

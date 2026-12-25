@@ -2,19 +2,24 @@ package com.example.data.repository
 
 import com.example.data.local.TimeboundDao
 import com.example.data.model.AuditLogEntity
+import com.example.data.model.FtlAssignmentHistoryEntity
 import com.example.data.model.FtlDashboardMetrics
 import com.example.data.model.FtlLeadEntity
 import com.example.data.model.FtlLeadStatus
+import com.example.data.model.FtlOwnerMetrics
 import com.example.data.model.FtlRateEntryEntity
 import com.example.data.model.FtlRateHistoryEntity
+import com.example.data.model.FtlScheduleUtils
 import com.example.data.model.FtlSettingsEntity
 import com.example.data.model.FtlVendorLeadView
 import com.example.data.model.NotificationEntity
 import com.example.data.model.RateStatus
+import com.example.data.model.SellerResponseStatus
 import com.example.data.model.UserRole
 import com.example.data.model.VendorQuoteResponse
 import com.example.data.model.encodeStopList
 import com.example.data.model.toVendorView
+import com.example.data.security.SecurityUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.text.SimpleDateFormat
@@ -33,15 +38,23 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
         it ?: FtlSettingsEntity(id = 1, approvalRequired = true, negotiationEnabled = true)
     }
     val dashboardMetrics: Flow<FtlDashboardMetrics> = allLeads.map { FtlDashboardMetrics.fromLeads(it) }
+    val ownerMetrics: Flow<FtlOwnerMetrics> = allLeads.map { FtlOwnerMetrics.fromLeads(it) }
+    val allAssignmentHistory: Flow<List<FtlAssignmentHistoryEntity>> = dao.observeAllAssignmentHistory()
 
     fun observeVendorLeads(vendorUserId: Long): Flow<List<FtlVendorLeadView>> =
         dao.observeFtlLeadsForVendor(vendorUserId).map { list -> list.map { it.toVendorView() } }
+
+    fun observeLeadsForSeller(sellerUserId: Long): Flow<List<FtlLeadEntity>> =
+        dao.observeFtlLeadsForSeller(sellerUserId)
 
     fun observeRateEntriesForLead(leadId: Long): Flow<List<FtlRateEntryEntity>> =
         dao.observeRateEntriesForLead(leadId)
 
     fun observeRateHistoryForLead(leadId: Long): Flow<List<FtlRateHistoryEntity>> =
         dao.observeRateHistoryForLead(leadId)
+
+    fun observeAssignmentHistoryForLead(leadId: Long): Flow<List<FtlAssignmentHistoryEntity>> =
+        dao.observeAssignmentHistoryForLead(leadId)
 
     private fun isValidDateIso(dateStr: String): Boolean {
         return try {
@@ -76,7 +89,27 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
         materialDescription: String = "",
         weightTons: Double = 0.0,
         preferredLoadingDate: String = "",
-        distanceKm: Int
+        distanceKm: Int,
+        pickupDate: String = "",
+        pickupTime: String = "",
+        pickupContactName: String = "",
+        pickupContactMobile: String = "",
+        deliveryDate: String = "",
+        deliveryTime: String = "",
+        deliveryContactName: String = "",
+        deliveryContactMobile: String = "",
+        numberOfVehicles: Int = 1,
+        quantityDescription: String = "",
+        loadingInstructions: String = "",
+        unloadingInstructions: String = "",
+        specialRequirements: String = "",
+        vendorCompanyOverride: String = "",
+        gstNumber: String = "",
+        supportingDocName: String = "",
+        supportingDocUri: String = "",
+        additionalRemarks: String = "",
+        enforceSchedule: Boolean = true,
+        nowEpochMs: Long = System.currentTimeMillis()
     ): Result<FtlLeadEntity> = runCatching {
         val cleanKey = idempotencyKey.trim()
         if (cleanKey.length < 6) {
@@ -92,29 +125,93 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
         if (distanceKm !in 1..10_000) {
             throw IllegalArgumentException("Distance must be between 1 km and 10,000 km.")
         }
+        if (numberOfVehicles !in 1..100) {
+            throw IllegalArgumentException("Number of vehicles must be between 1 and 100.")
+        }
+        val cleanGst = SecurityUtils.normalizeGst(gstNumber)
+        if (cleanGst.isNotEmpty() && !SecurityUtils.isValidGstNumber(cleanGst)) {
+            throw IllegalArgumentException("Enter a valid 15-character GSTIN (e.g. 07ABCDE1234F1Z5).")
+        }
+        val validatedSchedule = if (enforceSchedule) {
+            if (pickupContactName.isBlank()) {
+                throw IllegalArgumentException("Pickup contact person name is mandatory.")
+            }
+            if (!SecurityUtils.isValidMobile(pickupContactMobile)) {
+                throw IllegalArgumentException("Enter a valid 10-digit pickup contact mobile number.")
+            }
+            if (deliveryContactName.isBlank()) {
+                throw IllegalArgumentException("Delivery contact person name is mandatory.")
+            }
+            if (!SecurityUtils.isValidMobile(deliveryContactMobile)) {
+                throw IllegalArgumentException("Enter a valid 10-digit delivery contact mobile number.")
+            }
+            FtlScheduleUtils.validatePickupAndDelivery(
+                pickupDate = pickupDate,
+                pickupTime = pickupTime,
+                deliveryDate = deliveryDate,
+                deliveryTime = deliveryTime,
+                nowEpochMs = nowEpochMs
+            ).getOrThrow()
+        } else if (pickupDate.isNotBlank() && pickupTime.isNotBlank() && deliveryDate.isNotBlank() && deliveryTime.isNotBlank()) {
+            FtlScheduleUtils.validatePickupAndDelivery(
+                pickupDate = pickupDate,
+                pickupTime = pickupTime,
+                deliveryDate = deliveryDate,
+                deliveryTime = deliveryTime,
+                nowEpochMs = nowEpochMs
+            ).getOrThrow()
+        } else {
+            null
+        }
+
         val vendor = dao.getUserById(vendorUserId)
-        val now = System.currentTimeMillis()
+        val now = nowEpochMs
+        val finalCompany = vendorCompanyOverride.trim().ifBlank { vendor?.companyName ?: "" }
+        val finalPickupDate = validatedSchedule?.pickupDate ?: preferredLoadingDate.trim()
         val lead = FtlLeadEntity(
             bookingRef = bookingRef.trim(),
             idempotencyKey = cleanKey,
             vendorUserId = vendorUserId,
             vendorName = vendor?.fullName ?: "Vendor",
-            vendorCompany = vendor?.companyName ?: "",
+            vendorCompany = finalCompany,
+            createdByName = vendor?.fullName ?: "Vendor",
             originCity = originCity.trim(),
             originAddress = originAddress.trim(),
+            pickupDate = validatedSchedule?.pickupDate ?: pickupDate.trim(),
+            pickupTime = validatedSchedule?.pickupTime ?: pickupTime.trim(),
+            pickupDateTimeIso = validatedSchedule?.pickupDateTimeIso ?: "",
+            pickupDateTimeEpochMs = validatedSchedule?.pickupEpochMs,
+            pickupContactName = pickupContactName.trim(),
+            pickupContactMobile = pickupContactMobile.trim(),
             destCity = destCity.trim(),
             destState = destState.trim(),
             destAddress = destAddress.trim(),
+            deliveryDate = validatedSchedule?.deliveryDate ?: deliveryDate.trim(),
+            deliveryTime = validatedSchedule?.deliveryTime ?: deliveryTime.trim(),
+            deliveryDateTimeIso = validatedSchedule?.deliveryDateTimeIso ?: "",
+            deliveryDateTimeEpochMs = validatedSchedule?.deliveryEpochMs,
+            deliveryContactName = deliveryContactName.trim(),
+            deliveryContactMobile = deliveryContactMobile.trim(),
             extraLoadingStops = encodeStopList(extraLoadingStops.take(5)),
             extraUnloadingStops = encodeStopList(extraUnloadingStops.take(5)),
             vehicleTypeName = vehicleTypeName.trim(),
+            numberOfVehicles = numberOfVehicles,
             goodsName = goodsName.trim(),
             materialDescription = materialDescription.trim(),
+            quantityDescription = quantityDescription.trim(),
             weightTons = weightTons.coerceIn(0.0, 500.0),
-            preferredLoadingDate = preferredLoadingDate.trim(),
+            loadingInstructions = loadingInstructions.trim(),
+            unloadingInstructions = unloadingInstructions.trim(),
+            specialRequirements = specialRequirements.trim(),
+            gstNumber = cleanGst,
+            supportingDocName = supportingDocName.trim(),
+            supportingDocUri = supportingDocUri.trim(),
+            additionalRemarks = additionalRemarks.trim(),
+            preferredLoadingDate = finalPickupDate,
             distanceKm = distanceKm,
             leadStatus = FtlLeadStatus.NEW_LEAD,
             rateStatus = RateStatus.RATE_PENDING,
+            sellerResponseStatus = SellerResponseStatus.UNASSIGNED,
             activeRevisionNumber = 0,
             vendorResponseStatus = VendorQuoteResponse.NONE,
             createdAt = now,
@@ -132,7 +229,7 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
                 amountSnapshot = null,
                 actorName = vendor?.fullName ?: "Vendor",
                 actorRole = vendor?.role ?: UserRole.CUSTOMER,
-                remarks = "New FTL requirement submitted. Awaiting Supply Team manual rate.",
+                remarks = "New FTL booking submitted (New Lead - Unassigned). Awaiting Seller assignment & Supply Team manual rate.",
                 createdAt = now
             )
         )
@@ -142,11 +239,333 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
                 action = "FTL_LEAD_CREATED",
                 entityType = "FTL_LEAD",
                 entityRef = saved.bookingRef,
-                details = "Created FTL lead ${saved.originCity} -> ${saved.destCity} (${saved.vehicleTypeName}). Rate Pending.",
+                details = "Created FTL lead ${saved.originCity} -> ${saved.destCity} (${saved.numberOfVehicles}x ${saved.vehicleTypeName}). Pickup ${saved.pickupDate} ${saved.pickupTime}.",
                 createdAt = now
             )
         )
+        // Notify Owner/Admin immediately about new unassigned FTL lead
+        dao.getOwnerAndAdminUsers().forEach { admin ->
+            dao.insertNotification(
+                NotificationEntity(
+                    userId = admin.id,
+                    title = "New FTL Lead: ${saved.bookingRef}",
+                    message = "${saved.originCity} → ${saved.destCity} (${saved.numberOfVehicles}x ${saved.vehicleTypeName}) needs Seller assignment.",
+                    createdAt = now
+                )
+            )
+        }
         saved
+    }
+
+    /**
+     * Module 2: Owner/Admin assigns or reassigns an FTL lead to an active authorised Seller.
+     * Preserves complete immutable assignment/reassignment history and immediately notifies the Seller.
+     */
+    suspend fun assignSeller(
+        leadId: Long,
+        sellerUserId: Long,
+        actorUserId: Long,
+        actorName: String,
+        actorRole: String,
+        reason: String = ""
+    ): Result<FtlLeadEntity> = runCatching {
+        if (!UserRole.isApprover(actorRole)) {
+            throw SecurityException("Only Owner or Admin can assign or reassign FTL leads to Sellers.")
+        }
+        val lead = dao.getFtlLeadById(leadId) ?: throw IllegalStateException("FTL lead not found.")
+        if (lead.leadStatus == FtlLeadStatus.CANCELLED || lead.leadStatus == FtlLeadStatus.ORDER_COMPLETED) {
+            throw IllegalStateException("Cannot assign a Seller to a cancelled or completed booking.")
+        }
+        val seller = dao.getUserById(sellerUserId) ?: throw IllegalStateException("Selected Seller account not found.")
+        if (seller.role != UserRole.SELLER || !seller.isActive) {
+            throw IllegalStateException("Selected employee must be an active authorised Seller.")
+        }
+        val isReassignment = lead.assignedSellerUserId != null
+        if (isReassignment && reason.trim().length < 3) {
+            throw IllegalArgumentException("Provide a clear reason when reassigning a lead to another Seller.")
+        }
+        val now = System.currentTimeMillis()
+        val sellerEmpId = seller.employeeId.ifBlank { "EMP-${seller.id}" }
+        val nextLeadStatus = if (lead.leadStatus in setOf(
+                FtlLeadStatus.NEW_LEAD,
+                FtlLeadStatus.SELLER_ASSIGNED,
+                FtlLeadStatus.SELLER_ACCEPTED,
+                FtlLeadStatus.SELLER_REJECTED
+            )
+        ) {
+            FtlLeadStatus.SELLER_ASSIGNED
+        } else {
+            lead.leadStatus
+        }
+        val updated = lead.copy(
+            assignedSellerUserId = seller.id,
+            assignedSellerName = seller.fullName,
+            assignedSellerEmployeeId = sellerEmpId,
+            assignedByUserId = actorUserId,
+            assignedByName = actorName,
+            assignedAt = now,
+            assignmentReason = reason.trim().ifBlank { if (isReassignment) "Reassigned by Owner/Admin" else "Initial assignment" },
+            sellerResponseStatus = SellerResponseStatus.PENDING,
+            sellerRespondedAt = null,
+            sellerResponseNote = "",
+            leadStatus = nextLeadStatus,
+            updatedAt = now
+        )
+        dao.updateFtlLead(updated)
+        dao.insertAssignmentHistory(
+            FtlAssignmentHistoryEntity(
+                leadId = leadId,
+                previousSellerUserId = lead.assignedSellerUserId,
+                previousSellerName = lead.assignedSellerName,
+                previousSellerEmployeeId = lead.assignedSellerEmployeeId,
+                newSellerUserId = seller.id,
+                newSellerName = seller.fullName,
+                newSellerEmployeeId = sellerEmpId,
+                actorUserId = actorUserId,
+                actorName = actorName,
+                actorRole = actorRole,
+                eventType = if (isReassignment) "REASSIGNED" else "ASSIGNED",
+                reason = reason.trim().ifBlank { if (isReassignment) "Lead reassigned." else "Assigned by $actorName." },
+                isReassignment = isReassignment,
+                createdAt = now
+            )
+        )
+        dao.insertNotification(
+            NotificationEntity(
+                userId = seller.id,
+                title = if (isReassignment) "Lead Reassigned: ${lead.bookingRef}" else "New Lead Assigned: ${lead.bookingRef}",
+                message = "${lead.originCity} → ${lead.destCity} (${lead.numberOfVehicles}x ${lead.vehicleTypeName}) assigned by $actorName.",
+                createdAt = now
+            )
+        )
+        dao.insertNotification(
+            NotificationEntity(
+                userId = lead.vendorUserId,
+                title = "Coordinator Assigned",
+                message = "${seller.fullName} is now handling your booking ${lead.bookingRef}.",
+                createdAt = now
+            )
+        )
+        dao.insertAuditLog(
+            AuditLogEntity(
+                actorName = actorName,
+                action = if (isReassignment) "SELLER_REASSIGNED" else "SELLER_ASSIGNED",
+                entityType = "FTL_LEAD",
+                entityRef = lead.bookingRef,
+                details = "${if (isReassignment) "Reassigned from ${lead.assignedSellerName} to" else "Assigned to"} ${seller.fullName} ($sellerEmpId). ${reason.trim()}".trim(),
+                createdAt = now
+            )
+        )
+        updated
+    }
+
+    /**
+     * Module 3: Assigned Seller accepts or rejects a lead (mandatory reason on rejection).
+     */
+    suspend fun sellerRespondToLead(
+        leadId: Long,
+        sellerUserId: Long,
+        sellerName: String,
+        accept: Boolean,
+        reason: String
+    ): Result<FtlLeadEntity> = runCatching {
+        val lead = dao.getFtlLeadById(leadId) ?: throw IllegalStateException("FTL lead not found.")
+        if (lead.assignedSellerUserId != sellerUserId) {
+            throw SecurityException("Access denied. You can only manage leads assigned to you.")
+        }
+        if (!accept && reason.trim().length < 4) {
+            throw IllegalArgumentException("Provide a mandatory rejection reason (minimum 4 characters).")
+        }
+        val now = System.currentTimeMillis()
+        val newResp = if (accept) SellerResponseStatus.ACCEPTED else SellerResponseStatus.REJECTED
+        val newLeadStatus = if (accept) FtlLeadStatus.SELLER_ACCEPTED else FtlLeadStatus.SELLER_REJECTED
+        val eventType = if (accept) "SELLER_ACCEPTED" else "SELLER_REJECTED"
+        val updated = lead.copy(
+            sellerResponseStatus = newResp,
+            sellerRespondedAt = now,
+            sellerResponseNote = reason.trim(),
+            sellerLastActionAt = now,
+            leadStatus = newLeadStatus,
+            updatedAt = now
+        )
+        dao.updateFtlLead(updated)
+        dao.insertAssignmentHistory(
+            FtlAssignmentHistoryEntity(
+                leadId = leadId,
+                previousSellerUserId = sellerUserId,
+                previousSellerName = sellerName,
+                previousSellerEmployeeId = lead.assignedSellerEmployeeId,
+                newSellerUserId = sellerUserId,
+                newSellerName = sellerName,
+                newSellerEmployeeId = lead.assignedSellerEmployeeId,
+                actorUserId = sellerUserId,
+                actorName = sellerName,
+                actorRole = UserRole.SELLER,
+                eventType = eventType,
+                reason = reason.trim().ifBlank { if (accept) "Lead accepted by Seller." else "Lead rejected." },
+                isReassignment = false,
+                createdAt = now
+            )
+        )
+        dao.getOwnerAndAdminUsers().forEach { admin ->
+            dao.insertNotification(
+                NotificationEntity(
+                    userId = admin.id,
+                    title = if (accept) "Lead Accepted: ${lead.bookingRef}" else "Lead Rejected: ${lead.bookingRef}",
+                    message = if (accept) "$sellerName accepted ${lead.bookingRef}."
+                    else "$sellerName rejected ${lead.bookingRef}: ${reason.trim()}. Reassignment needed.",
+                    createdAt = now
+                )
+            )
+        }
+        dao.insertAuditLog(
+            AuditLogEntity(
+                actorName = sellerName,
+                action = eventType,
+                entityType = "FTL_LEAD",
+                entityRef = lead.bookingRef,
+                details = reason.trim().ifBlank { "Seller $eventType." },
+                createdAt = now
+            )
+        )
+        updated
+    }
+
+    /**
+     * Module 3 -> 4 handoff: Seller coordinates with Supply Team for manual freight pricing.
+     */
+    suspend fun sellerSendToSupplyTeam(
+        leadId: Long,
+        sellerUserId: Long,
+        sellerName: String,
+        coordinationNote: String
+    ): Result<FtlLeadEntity> = runCatching {
+        val lead = dao.getFtlLeadById(leadId) ?: throw IllegalStateException("FTL lead not found.")
+        if (lead.assignedSellerUserId != sellerUserId) {
+            throw SecurityException("Access denied. You can only coordinate leads assigned to you.")
+        }
+        val now = System.currentTimeMillis()
+        val updated = lead.copy(
+            leadStatus = if (lead.rateStatus == RateStatus.RATE_PENDING) FtlLeadStatus.RATE_PENDING else lead.leadStatus,
+            sellerResponseStatus = SellerResponseStatus.ACCEPTED,
+            sellerProgressNote = coordinationNote.trim().ifBlank { "Sent to Supply Team for manual rate." },
+            sellerLastActionAt = now,
+            updatedAt = now
+        )
+        dao.updateFtlLead(updated)
+        dao.insertAssignmentHistory(
+            FtlAssignmentHistoryEntity(
+                leadId = leadId,
+                previousSellerUserId = sellerUserId,
+                previousSellerName = sellerName,
+                previousSellerEmployeeId = lead.assignedSellerEmployeeId,
+                newSellerUserId = sellerUserId,
+                newSellerName = sellerName,
+                newSellerEmployeeId = lead.assignedSellerEmployeeId,
+                actorUserId = sellerUserId,
+                actorName = sellerName,
+                actorRole = UserRole.SELLER,
+                eventType = "SENT_TO_SUPPLY",
+                reason = coordinationNote.trim().ifBlank { "Forwarded to Supply Team for manual rate finalisation." },
+                isReassignment = false,
+                createdAt = now
+            )
+        )
+        dao.getUsersByRole(UserRole.SUPPLY_TEAM).forEach { supply ->
+            dao.insertNotification(
+                NotificationEntity(
+                    userId = supply.id,
+                    title = "Rate Requested: ${lead.bookingRef}",
+                    message = "$sellerName coordinated ${lead.originCity} → ${lead.destCity}. ${coordinationNote.trim()}".trim(),
+                    createdAt = now
+                )
+            )
+        }
+        dao.insertAuditLog(
+            AuditLogEntity(
+                actorName = sellerName,
+                action = "SENT_TO_SUPPLY",
+                entityType = "FTL_LEAD",
+                entityRef = lead.bookingRef,
+                details = coordinationNote.trim().ifBlank { "Coordinated with Supply Team for rate." },
+                createdAt = now
+            )
+        )
+        updated
+    }
+
+    /**
+     * Module 3: Seller updates ongoing coordination progress note or submits final booking confirmation.
+     */
+    suspend fun sellerUpdateProgress(
+        leadId: Long,
+        sellerUserId: Long,
+        sellerName: String,
+        progressNote: String,
+        confirmBooking: Boolean = false
+    ): Result<FtlLeadEntity> = runCatching {
+        val lead = dao.getFtlLeadById(leadId) ?: throw IllegalStateException("FTL lead not found.")
+        if (lead.assignedSellerUserId != sellerUserId) {
+            throw SecurityException("Access denied. You can only update leads assigned to you.")
+        }
+        if (progressNote.trim().length < 3) {
+            throw IllegalArgumentException("Enter a brief progress note.")
+        }
+        if (confirmBooking && lead.rateStatus != RateStatus.RATE_SHARED && lead.leadStatus !in FtlLeadStatus.CONFIRMED_AND_ACTIVE) {
+            throw IllegalStateException("A booking can only be confirmed after Supply Team shares the approved rate.")
+        }
+        val now = System.currentTimeMillis()
+        val nextStatus = if (confirmBooking) FtlLeadStatus.ORDER_CONFIRMED else lead.leadStatus
+        val eventType = if (confirmBooking) "SELLER_CONFIRMED" else "SELLER_PROGRESS"
+        val updated = lead.copy(
+            leadStatus = nextStatus,
+            sellerProgressNote = progressNote.trim(),
+            sellerLastActionAt = now,
+            updatedAt = now
+        )
+        dao.updateFtlLead(updated)
+        if (confirmBooking) {
+            dao.getTripByBookingRef(lead.bookingRef)?.let { trip ->
+                dao.updateTrip(trip.copy(status = "Confirmed"))
+            }
+            dao.insertNotification(
+                NotificationEntity(
+                    userId = lead.vendorUserId,
+                    title = "Booking Confirmed: ${lead.bookingRef}",
+                    message = "Your FTL order ${lead.originCity} → ${lead.destCity} is confirmed by $sellerName.",
+                    createdAt = now
+                )
+            )
+        }
+        dao.insertAssignmentHistory(
+            FtlAssignmentHistoryEntity(
+                leadId = leadId,
+                previousSellerUserId = sellerUserId,
+                previousSellerName = sellerName,
+                previousSellerEmployeeId = lead.assignedSellerEmployeeId,
+                newSellerUserId = sellerUserId,
+                newSellerName = sellerName,
+                newSellerEmployeeId = lead.assignedSellerEmployeeId,
+                actorUserId = sellerUserId,
+                actorName = sellerName,
+                actorRole = UserRole.SELLER,
+                eventType = eventType,
+                reason = progressNote.trim(),
+                isReassignment = false,
+                createdAt = now
+            )
+        )
+        dao.insertAuditLog(
+            AuditLogEntity(
+                actorName = sellerName,
+                action = eventType,
+                entityType = "FTL_LEAD",
+                entityRef = lead.bookingRef,
+                details = progressNote.trim(),
+                createdAt = now
+            )
+        )
+        updated
     }
 
     suspend fun updateRateSettings(

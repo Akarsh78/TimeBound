@@ -14,6 +14,7 @@ import com.example.data.model.CityEntity
 import com.example.data.model.DocumentType
 import com.example.data.model.DriverApplicationEntity
 import com.example.data.model.DriverDetailsEntity
+import com.example.data.model.FtlAssignmentHistoryEntity
 import com.example.data.model.FtlLeadEntity
 import com.example.data.model.FtlRateEntryEntity
 import com.example.data.model.FtlRateHistoryEntity
@@ -48,9 +49,10 @@ import com.example.data.security.SecurityUtils
         FtlSettingsEntity::class,
         FtlLeadEntity::class,
         FtlRateEntryEntity::class,
-        FtlRateHistoryEntity::class
+        FtlRateHistoryEntity::class,
+        FtlAssignmentHistoryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class TimeboundDatabase : RoomDatabase() {
@@ -179,6 +181,82 @@ abstract class TimeboundDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Users: employee ID & active status
+                db.execSQL("ALTER TABLE `users` ADD COLUMN `employeeId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `users` ADD COLUMN `isActive` INTEGER NOT NULL DEFAULT 1")
+
+                // FTL Leads: complete Module 1 pickup/delivery schedule, contacts, load, additional & seller fields
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `pickupDate` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `pickupTime` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `pickupDateTimeIso` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `pickupDateTimeEpochMs` INTEGER")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `pickupContactName` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `pickupContactMobile` TEXT NOT NULL DEFAULT ''")
+
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `deliveryDate` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `deliveryTime` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `deliveryDateTimeIso` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `deliveryDateTimeEpochMs` INTEGER")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `deliveryContactName` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `deliveryContactMobile` TEXT NOT NULL DEFAULT ''")
+
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `numberOfVehicles` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `quantityDescription` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `loadingInstructions` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `unloadingInstructions` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `specialRequirements` TEXT NOT NULL DEFAULT ''")
+
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `createdByName` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `gstNumber` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `supportingDocName` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `supportingDocUri` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `additionalRemarks` TEXT NOT NULL DEFAULT ''")
+
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `assignedSellerUserId` INTEGER")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `assignedSellerName` TEXT")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `assignedSellerEmployeeId` TEXT")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `assignedByUserId` INTEGER")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `assignedByName` TEXT")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `assignedAt` INTEGER")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `assignmentReason` TEXT")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `sellerResponseStatus` TEXT NOT NULL DEFAULT 'UNASSIGNED'")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `sellerRespondedAt` INTEGER")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `sellerResponseNote` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `sellerProgressNote` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ftl_leads` ADD COLUMN `sellerLastActionAt` INTEGER")
+
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ftl_leads_assignedSellerUserId` ON `ftl_leads` (`assignedSellerUserId`)")
+
+                // Append-only FTL Seller Assignment History
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ftl_assignment_history` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `leadId` INTEGER NOT NULL,
+                        `previousSellerUserId` INTEGER,
+                        `previousSellerName` TEXT,
+                        `previousSellerEmployeeId` TEXT,
+                        `newSellerUserId` INTEGER,
+                        `newSellerName` TEXT,
+                        `newSellerEmployeeId` TEXT,
+                        `actorUserId` INTEGER NOT NULL,
+                        `actorName` TEXT NOT NULL,
+                        `actorRole` TEXT NOT NULL,
+                        `eventType` TEXT NOT NULL,
+                        `reason` TEXT NOT NULL,
+                        `isReassignment` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`leadId`) REFERENCES `ftl_leads`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ftl_assignment_history_leadId` ON `ftl_assignment_history` (`leadId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ftl_assignment_history_createdAt` ON `ftl_assignment_history` (`createdAt`)")
+            }
+        }
+
         fun getInstance(context: Context): TimeboundDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -186,7 +264,7 @@ abstract class TimeboundDatabase : RoomDatabase() {
                     TimeboundDatabase::class.java,
                     "timebound_logistics.db"
                 )
-                    .addMigrations(MIGRATION_2_3)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                 INSTANCE = instance
                 instance
@@ -216,11 +294,52 @@ abstract class TimeboundDatabase : RoomDatabase() {
                         passwordHash = SecurityUtils.hashPassword("Supply@123", supplySalt),
                         passwordSalt = supplySalt,
                         role = UserRole.SUPPLY_TEAM,
+                        employeeId = "EMP-SP-201",
+                        isActive = true,
                         isMobileVerified = true,
                         isEmailVerified = true,
                         kycCompleted = true
                     )
                 )
+            }
+            // Ensure active authorized Seller accounts exist on upgraded DBs too
+            if (dao.countCities() > 0) {
+                if (dao.getUserByEmail("seller1@timebound.in") == null) {
+                    val s1Salt = SecurityUtils.generateSalt()
+                    dao.insertUser(
+                        UserEntity(
+                            fullName = "Rohit Sharma",
+                            mobileNumber = "9999000033",
+                            email = "seller1@timebound.in",
+                            passwordHash = SecurityUtils.hashPassword("Seller@123", s1Salt),
+                            passwordSalt = s1Salt,
+                            role = UserRole.SELLER,
+                            employeeId = "EMP-SL-101",
+                            isActive = true,
+                            isMobileVerified = true,
+                            isEmailVerified = true,
+                            kycCompleted = true
+                        )
+                    )
+                }
+                if (dao.getUserByEmail("seller2@timebound.in") == null) {
+                    val s2Salt = SecurityUtils.generateSalt()
+                    dao.insertUser(
+                        UserEntity(
+                            fullName = "Neha Verma",
+                            mobileNumber = "9999000044",
+                            email = "seller2@timebound.in",
+                            passwordHash = SecurityUtils.hashPassword("Seller@123", s2Salt),
+                            passwordSalt = s2Salt,
+                            role = UserRole.SELLER,
+                            employeeId = "EMP-SL-102",
+                            isActive = true,
+                            isMobileVerified = true,
+                            isEmailVerified = true,
+                            kycCompleted = true
+                        )
+                    )
+                }
             }
             if (dao.countCities() > 0) return
 
@@ -420,6 +539,42 @@ abstract class TimeboundDatabase : RoomDatabase() {
                     passwordHash = SecurityUtils.hashPassword("Supply@123", supplySalt),
                     passwordSalt = supplySalt,
                     role = UserRole.SUPPLY_TEAM,
+                    employeeId = "EMP-SP-201",
+                    isActive = true,
+                    isMobileVerified = true,
+                    isEmailVerified = true,
+                    kycCompleted = true
+                )
+            )
+
+            val seller1Salt = SecurityUtils.generateSalt()
+            dao.insertUser(
+                UserEntity(
+                    fullName = "Rohit Sharma",
+                    mobileNumber = "9999000033",
+                    email = "seller1@timebound.in",
+                    passwordHash = SecurityUtils.hashPassword("Seller@123", seller1Salt),
+                    passwordSalt = seller1Salt,
+                    role = UserRole.SELLER,
+                    employeeId = "EMP-SL-101",
+                    isActive = true,
+                    isMobileVerified = true,
+                    isEmailVerified = true,
+                    kycCompleted = true
+                )
+            )
+
+            val seller2Salt = SecurityUtils.generateSalt()
+            dao.insertUser(
+                UserEntity(
+                    fullName = "Neha Verma",
+                    mobileNumber = "9999000044",
+                    email = "seller2@timebound.in",
+                    passwordHash = SecurityUtils.hashPassword("Seller@123", seller2Salt),
+                    passwordSalt = seller2Salt,
+                    role = UserRole.SELLER,
+                    employeeId = "EMP-SL-102",
+                    isActive = true,
                     isMobileVerified = true,
                     isEmailVerified = true,
                     kycCompleted = true

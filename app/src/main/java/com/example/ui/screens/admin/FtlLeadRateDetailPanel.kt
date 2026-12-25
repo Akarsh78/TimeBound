@@ -54,8 +54,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.FtlLeadEntity
 import com.example.data.model.FtlLeadStatus
 import com.example.data.model.FtlRateEntryEntity
+import com.example.data.model.FtlScheduleUtils
 import com.example.data.model.FtlSettingsEntity
 import com.example.data.model.RateStatus
+import com.example.data.model.SellerResponseStatus
 import com.example.data.model.UserRole
 import com.example.data.model.VendorQuoteResponse
 import com.example.data.model.decodeStopList
@@ -101,6 +103,11 @@ fun FtlLeadRateDetailPanel(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val rateHistory by remember(lead.id) { viewModel.observeRateHistory(lead.id) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val assignmentHistory by remember(lead.id) { viewModel.observeAssignmentHistory(lead.id) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val activeSellers by viewModel.activeSellers.collectAsStateWithLifecycle()
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    var showAssignSellerDialog by remember { mutableStateOf(false) }
 
     val currentEntry = rateEntries.firstOrNull { it.currentRevision } ?: rateEntries.firstOrNull()
     val canEditRates = UserRole.isSupplyOrApprover(actorRole) &&
@@ -219,13 +226,35 @@ fun FtlLeadRateDetailPanel(
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Requirement Summary", style = MaterialTheme.typography.labelLarge.copy(color = TimeboundInk, fontWeight = FontWeight.Bold))
                 Text(
-                    "Vendor: ${lead.vendorName.ifBlank { "Vendor" }}${lead.vendorCompany.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""}",
+                    "Created By: ${lead.createdByName.ifBlank { lead.vendorName.ifBlank { "Vendor" } }}${lead.vendorCompany.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""} • ${formatTimestamp(lead.createdAt)}",
                     style = MaterialTheme.typography.bodySmall
                 )
-                Text("Vehicle: ${lead.vehicleTypeName} • Goods: ${lead.goodsName}", style = MaterialTheme.typography.bodySmall)
+                Text("Vehicle: ${lead.numberOfVehicles}x ${lead.vehicleTypeName} • Goods: ${lead.goodsName}", style = MaterialTheme.typography.bodySmall)
+                if (lead.quantityDescription.isNotBlank()) Text("Quantity: ${lead.quantityDescription}", style = MaterialTheme.typography.bodySmall)
                 if (lead.weightTons > 0.0) Text("Weight: ${lead.weightTons} tons", style = MaterialTheme.typography.bodySmall)
-                if (lead.preferredLoadingDate.isNotBlank()) Text("Preferred Loading: ${lead.preferredLoadingDate}", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "Pickup Schedule: ${FtlScheduleUtils.formatDisplayDateTime(lead.pickupDate, lead.pickupTime).ifBlank { lead.preferredLoadingDate.ifBlank { "Not specified" } }}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold, color = TimeboundGreen)
+                )
+                if (lead.pickupDateTimeIso.isNotBlank()) Text("Pickup ISO: ${lead.pickupDateTimeIso}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono, color = TimeboundTextMuted))
+                if (lead.pickupContactName.isNotBlank() || lead.pickupContactMobile.isNotBlank()) {
+                    Text("Pickup Contact: ${lead.pickupContactName} • ${lead.pickupContactMobile}", style = MaterialTheme.typography.bodySmall)
+                }
+                Text(
+                    "Delivery Schedule: ${FtlScheduleUtils.formatDisplayDateTime(lead.deliveryDate, lead.deliveryTime).ifBlank { "Not specified" }}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold, color = TimeboundRed)
+                )
+                if (lead.deliveryDateTimeIso.isNotBlank()) Text("Delivery ISO: ${lead.deliveryDateTimeIso}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono, color = TimeboundTextMuted))
+                if (lead.deliveryContactName.isNotBlank() || lead.deliveryContactMobile.isNotBlank()) {
+                    Text("Delivery Contact: ${lead.deliveryContactName} • ${lead.deliveryContactMobile}", style = MaterialTheme.typography.bodySmall)
+                }
                 if (lead.materialDescription.isNotBlank()) Text("Material Notes: ${lead.materialDescription}", style = MaterialTheme.typography.bodySmall)
+                if (lead.loadingInstructions.isNotBlank()) Text("Loading Instructions: ${lead.loadingInstructions}", style = MaterialTheme.typography.bodySmall)
+                if (lead.unloadingInstructions.isNotBlank()) Text("Unloading Instructions: ${lead.unloadingInstructions}", style = MaterialTheme.typography.bodySmall)
+                if (lead.specialRequirements.isNotBlank()) Text("Special Req: ${lead.specialRequirements}", style = MaterialTheme.typography.bodySmall)
+                if (lead.gstNumber.isNotBlank()) Text("GSTIN: ${lead.gstNumber}", style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono))
+                if (lead.supportingDocName.isNotBlank()) Text("Supporting Doc: ${lead.supportingDocName}", style = MaterialTheme.typography.bodySmall.copy(color = TimeboundBlueDeep, fontWeight = FontWeight.Medium))
+                if (lead.additionalRemarks.isNotBlank()) Text("Vendor Remarks: ${lead.additionalRemarks}", style = MaterialTheme.typography.bodySmall)
                 if (lead.originAddress.isNotBlank()) Text("Pickup Address: ${lead.originAddress}", style = MaterialTheme.typography.bodySmall, color = TimeboundTextSecondary)
                 if (lead.destAddress.isNotBlank()) Text("Drop Address: ${lead.destAddress}", style = MaterialTheme.typography.bodySmall, color = TimeboundTextSecondary)
                 val extraL = decodeStopList(lead.extraLoadingStops)
@@ -233,6 +262,141 @@ fun FtlLeadRateDetailPanel(
                 if (extraL.isNotEmpty()) Text("Extra Loading Stops: ${extraL.joinToString(" • ")}", style = MaterialTheme.typography.labelSmall, color = TimeboundGreen)
                 if (extraU.isNotEmpty()) Text("Extra Unloading Stops: ${extraU.joinToString(" • ")}", style = MaterialTheme.typography.labelSmall, color = TimeboundRed)
             }
+        }
+
+        // Seller Assignment & Accountability Banner
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = when {
+                lead.leadStatus == FtlLeadStatus.SELLER_REJECTED -> TimeboundRedBg
+                lead.assignedSellerUserId == null -> TimeboundAmberBg
+                else -> TimeboundIndigoBg
+            },
+            border = BorderStroke(
+                1.dp,
+                when {
+                    lead.leadStatus == FtlLeadStatus.SELLER_REJECTED -> TimeboundRed.copy(alpha = 0.4f)
+                    lead.assignedSellerUserId == null -> TimeboundAmber.copy(alpha = 0.4f)
+                    else -> TimeboundIndigo.copy(alpha = 0.35f)
+                }
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "Seller Assignment & Accountability",
+                    style = MaterialTheme.typography.labelLarge.copy(color = TimeboundInk, fontWeight = FontWeight.Bold)
+                )
+                if (lead.assignedSellerUserId == null) {
+                    Text("Status: New Lead - Unassigned", style = MaterialTheme.typography.bodySmall.copy(color = TimeboundAmber, fontWeight = FontWeight.SemiBold))
+                } else {
+                    Text(
+                        "Assigned Seller: ${lead.assignedSellerName ?: "Seller"} (${lead.assignedSellerEmployeeId.orEmpty()})",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        "Response: ${SellerResponseStatus.label(lead.sellerResponseStatus)}${lead.assignedByName?.let { " • Assigned by $it" }.orEmpty()}",
+                        style = MaterialTheme.typography.labelSmall.copy(color = TimeboundTextSecondary)
+                    )
+                    if (lead.assignedAt != null) {
+                        Text("Assigned At: ${formatTimestamp(lead.assignedAt)}", style = MaterialTheme.typography.labelSmall.copy(color = TimeboundTextMuted))
+                    }
+                    if (!lead.assignmentReason.isNullOrBlank()) {
+                        Text("Assignment Note: ${lead.assignmentReason}", style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (lead.sellerResponseNote.isNotBlank()) {
+                        Text(
+                            "Seller Note: ${lead.sellerResponseNote}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = if (lead.sellerResponseStatus == SellerResponseStatus.REJECTED) TimeboundRed else TimeboundInk
+                            )
+                        )
+                    }
+                    if (lead.sellerProgressNote.isNotBlank()) {
+                        Text("Latest Seller Progress: ${lead.sellerProgressNote}", style = MaterialTheme.typography.labelSmall.copy(color = TimeboundGreen))
+                    }
+                }
+                if (isApprover && lead.leadStatus != FtlLeadStatus.CANCELLED && lead.leadStatus != FtlLeadStatus.ORDER_COMPLETED) {
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = { showAssignSellerDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = TimeboundNavy),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("detail_assign_seller_btn")
+                    ) {
+                        Text(
+                            if (lead.assignedSellerUserId == null) "Assign Seller" else "Reassign Seller",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Immutable Assignment History Timeline
+        if (assignmentHistory.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = TimeboundCanvas,
+                border = BorderStroke(1.dp, TimeboundBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.History, contentDescription = null, tint = TimeboundNavy, modifier = Modifier.size(16.dp))
+                        Text(
+                            "Seller Assignment History (${assignmentHistory.size})",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, color = TimeboundNavy)
+                        )
+                    }
+                    assignmentHistory.forEach { ev ->
+                        Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                            Text(
+                                "${ev.eventType.replace("_", " ")} • ${ev.newSellerName ?: ev.actorName} (${ev.newSellerEmployeeId.orEmpty()})",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, color = TimeboundInk)
+                            )
+                            Text(
+                                "By ${ev.actorName} (${ev.actorRole}) • ${formatTimestamp(ev.createdAt)}",
+                                style = MaterialTheme.typography.labelSmall.copy(color = TimeboundTextSecondary)
+                            )
+                            if (ev.isReassignment && !ev.previousSellerName.isNullOrBlank()) {
+                                Text("Previous Seller: ${ev.previousSellerName} (${ev.previousSellerEmployeeId.orEmpty()})", style = MaterialTheme.typography.labelSmall.copy(color = TimeboundAmber))
+                            }
+                            if (ev.reason.isNotBlank()) {
+                                Text("Reason: ${ev.reason}", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        HorizontalDivider(color = TimeboundBorder.copy(alpha = 0.6f))
+                    }
+                }
+            }
+        }
+
+        if (showAssignSellerDialog) {
+            AssignSellerDialog(
+                lead = lead,
+                sellers = activeSellers,
+                onDismiss = { showAssignSellerDialog = false },
+                onConfirmAssign = { seller, reason ->
+                    scope.launch {
+                        viewModel.repository.ftlEngine.assignSeller(
+                            leadId = lead.id,
+                            sellerUserId = seller.id,
+                            actorUserId = currentUser?.id ?: 0L,
+                            actorName = actorName,
+                            actorRole = actorRole,
+                            reason = reason
+                        ).onSuccess {
+                            viewModel.showMessage("${lead.bookingRef} assigned to ${seller.fullName}.")
+                            showAssignSellerDialog = false
+                        }.onFailure {
+                            actionError = it.message
+                            showAssignSellerDialog = false
+                        }
+                    }
+                }
+            )
         }
 
         // Vendor Response Banner (if any)

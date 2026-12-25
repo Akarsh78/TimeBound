@@ -42,6 +42,9 @@ service cloud.firestore {
     function isOpsRole(r) {
       return r in ['OWNER', 'SUPER_ADMIN', 'ADMIN', 'SUPPLY_TEAM', 'OPERATIONS'];
     }
+    function isSellerRole(r) {
+      return r == 'SELLER';
+    }
     function isOwnerOrAdmin() {
       return isOwnerRole(callerRole());
     }
@@ -66,7 +69,8 @@ service cloud.firestore {
       return data.userId is string && data.userId == targetUid &&
         (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
         (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100)) &&
-        data.role in ['OWNER', 'SUPER_ADMIN', 'ADMIN', 'SUPPLY_TEAM', 'OPERATIONS', 'DRIVER', 'CUSTOMER'] &&
+        (!('employeeId' in data) || (data.employeeId is string && data.employeeId.size() <= 40)) &&
+        data.role in ['OWNER', 'SUPER_ADMIN', 'ADMIN', 'SUPPLY_TEAM', 'OPERATIONS', 'SELLER', 'DRIVER', 'CUSTOMER'] &&
         data.active is bool &&
         data.assignedByUid is string && data.assignedByUid.size() >= 1 && data.assignedByUid.size() <= 128 &&
         (!('assignedByName' in data) || (data.assignedByName is string && data.assignedByName.size() <= 100)) &&
@@ -86,54 +90,35 @@ service cloud.firestore {
       return data.bookingRef is string && data.bookingRef.size() >= 3 && data.bookingRef.size() <= 40 &&
         data.idempotencyKey is string && data.idempotencyKey.size() >= 6 && data.idempotencyKey.size() <= 128 &&
         data.vendorUserId is string && data.vendorUserId.size() >= 1 && data.vendorUserId.size() <= 128 &&
-        optStr(data, 'vendorName', 120) &&
-        optStr(data, 'vendorCompany', 140) &&
         data.originCity is string && data.originCity.size() >= 1 && data.originCity.size() <= 100 &&
-        optStr(data, 'originAddress', 300) &&
         data.destCity is string && data.destCity.size() >= 1 && data.destCity.size() <= 100 &&
-        optStr(data, 'destState', 80) &&
-        optStr(data, 'destAddress', 300) &&
-        (!('extraLoadingStops' in data) || (data.extraLoadingStops is list && data.extraLoadingStops.size() <= 5)) &&
-        (!('extraUnloadingStops' in data) || (data.extraUnloadingStops is list && data.extraUnloadingStops.size() <= 5)) &&
         data.vehicleTypeName is string && data.vehicleTypeName.size() >= 1 && data.vehicleTypeName.size() <= 100 &&
         data.goodsName is string && data.goodsName.size() >= 1 && data.goodsName.size() <= 120 &&
-        optStr(data, 'materialDescription', 500) &&
-        optNum(data, 'weightTons', 0, 500) &&
-        optStr(data, 'preferredLoadingDate', 30) &&
+        data.pickupDate is string && data.pickupDate.size() >= 8 && data.pickupDate.size() <= 20 &&
+        data.pickupTime is string && data.pickupTime.size() >= 4 && data.pickupTime.size() <= 16 &&
+        data.pickupDateTimeIso is string && data.pickupDateTimeIso.size() >= 16 && data.pickupDateTimeIso.size() <= 40 &&
+        data.deliveryDate is string && data.deliveryDate.size() >= 8 && data.deliveryDate.size() <= 20 &&
+        data.deliveryTime is string && data.deliveryTime.size() >= 4 && data.deliveryTime.size() <= 16 &&
+        data.deliveryDateTimeIso is string && data.deliveryDateTimeIso.size() >= 16 && data.deliveryDateTimeIso.size() <= 40 &&
         data.distanceKm is int && data.distanceKm >= 1 && data.distanceKm <= 10000 &&
-        data.leadStatus in [
-          'NEW_LEAD', 'RATE_PENDING', 'SUPPLY_REVIEW', 'RATE_ENTERED',
-          'PENDING_APPROVAL', 'RATE_FINALISED', 'RATE_SHARED', 'NEGOTIATION',
-          'ORDER_CONFIRMED', 'TRUCK_ASSIGNED', 'PICKUP', 'IN_TRANSIT',
-          'DELIVERED', 'POD_SUBMITTED', 'ORDER_COMPLETED', 'CANCELLED'
-        ] &&
-        data.rateStatus in [
-          'RATE_PENDING', 'RATE_ENTERED', 'PENDING_APPROVAL',
-          'RATE_APPROVED', 'RATE_REJECTED', 'RATE_REVISED', 'RATE_SHARED'
-        ] &&
-        data.activeRevisionNumber is int && data.activeRevisionNumber >= 0 && data.activeRevisionNumber <= 500 &&
-        optNum(data, 'sharedRevisionNumber', 1, 500) &&
-        optNum(data, 'sharedFreightRate', 0.01, 50000000) &&
-        optNum(data, 'sharedAdditionalCharges', 0, 10000000) &&
-        optNum(data, 'sharedTotalAmount', 0.01, 60000000) &&
-        optStr(data, 'sharedVehicleType', 100) &&
-        optStr(data, 'sharedOrigin', 140) &&
-        optStr(data, 'sharedDestination', 140) &&
-        optStr(data, 'sharedValidUntil', 30) &&
-        optStr(data, 'sharedRemarks', 1000) &&
-        optStr(data, 'sharedByUid', 128) &&
-        optStr(data, 'sharedByName', 100) &&
-        optTs(data, 'sharedAt') &&
-        data.vendorResponseStatus in ['NONE', 'ACCEPTED', 'REJECTED', 'NEGOTIATION_REQUESTED'] &&
-        optStr(data, 'vendorResponseNote', 1000) &&
-        optTs(data, 'vendorRespondedAt') &&
+        (!('numberOfVehicles' in data) || (data.numberOfVehicles is int && data.numberOfVehicles >= 1 && data.numberOfVehicles <= 100)) &&
+        (!('weightTons' in data) || (data.weightTons is number && data.weightTons >= 0 && data.weightTons <= 500)) &&
+        (!('extraLoadingStops' in data) || (data.extraLoadingStops is list && data.extraLoadingStops.size() <= 5)) &&
+        (!('extraUnloadingStops' in data) || (data.extraUnloadingStops is list && data.extraUnloadingStops.size() <= 5)) &&
+        (!('gstNumber' in data) || (data.gstNumber is string && data.gstNumber.size() <= 20)) &&
+        (!('sellerResponseStatus' in data) || data.sellerResponseStatus in ['UNASSIGNED', 'PENDING', 'ACCEPTED', 'REJECTED']) &&
+        data.leadStatus == 'NEW_LEAD' &&
+        data.rateStatus == 'RATE_PENDING' &&
+        data.activeRevisionNumber == 0 &&
+        data.vendorResponseStatus == 'NONE' &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
 
-    function isValidFtlLeadUpdate(data, changed) {
+    function isValidLeadStatuses(data) {
       return data.leadStatus in [
-          'NEW_LEAD', 'RATE_PENDING', 'SUPPLY_REVIEW', 'RATE_ENTERED',
+          'NEW_LEAD', 'SELLER_ASSIGNED', 'SELLER_ACCEPTED', 'SELLER_REJECTED',
+          'RATE_PENDING', 'SUPPLY_REVIEW', 'RATE_ENTERED',
           'PENDING_APPROVAL', 'RATE_FINALISED', 'RATE_SHARED', 'NEGOTIATION',
           'ORDER_CONFIRMED', 'TRUCK_ASSIGNED', 'PICKUP', 'IN_TRANSIT',
           'DELIVERED', 'POD_SUBMITTED', 'ORDER_COMPLETED', 'CANCELLED'
@@ -144,19 +129,41 @@ service cloud.firestore {
         ] &&
         data.activeRevisionNumber is int && data.activeRevisionNumber >= 0 && data.activeRevisionNumber <= 500 &&
         data.vendorResponseStatus in ['NONE', 'ACCEPTED', 'REJECTED', 'NEGOTIATION_REQUESTED'] &&
-        isValidTimestamp(data.updatedAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFtlLeadUpdate(data, changed) {
+      return isValidLeadStatuses(data) &&
         (!changed.hasAny(['sharedTotalAmount']) || (data.sharedTotalAmount is number && data.sharedTotalAmount > 0 && data.sharedTotalAmount <= 60000000)) &&
         (!changed.hasAny(['sharedFreightRate']) || (data.sharedFreightRate is number && data.sharedFreightRate > 0 && data.sharedFreightRate <= 50000000)) &&
         (!changed.hasAny(['sharedAdditionalCharges']) || (data.sharedAdditionalCharges is number && data.sharedAdditionalCharges >= 0 && data.sharedAdditionalCharges <= 10000000)) &&
         (!changed.hasAny(['sharedRevisionNumber']) || (data.sharedRevisionNumber is int && data.sharedRevisionNumber >= 1 && data.sharedRevisionNumber <= 500)) &&
-        (!changed.hasAny(['sharedRemarks']) || (data.sharedRemarks is string && data.sharedRemarks.size() <= 1000)) &&
-        (!changed.hasAny(['vendorResponseNote']) || (data.vendorResponseNote is string && data.vendorResponseNote.size() <= 1000)) &&
         (!changed.hasAny(['vendorRespondedAt']) || isValidTimestamp(data.vendorRespondedAt)) &&
-        (!changed.hasAny(['sharedAt']) || isValidTimestamp(data.sharedAt));
+        (!changed.hasAny(['sharedAt']) || isValidTimestamp(data.sharedAt)) &&
+        (!changed.hasAny(['assignedAt']) || isValidTimestamp(data.assignedAt)) &&
+        (!changed.hasAny(['sellerRespondedAt']) || isValidTimestamp(data.sellerRespondedAt)) &&
+        (!changed.hasAny(['sellerLastActionAt']) || isValidTimestamp(data.sellerLastActionAt)) &&
+        (!changed.hasAny(['sellerResponseStatus']) || data.sellerResponseStatus in ['UNASSIGNED', 'PENDING', 'ACCEPTED', 'REJECTED']) &&
+        (!changed.hasAny(['sellerResponseNote']) || (data.sellerResponseNote is string && data.sellerResponseNote.size() <= 1000)) &&
+        (!changed.hasAny(['sellerProgressNote']) || (data.sellerProgressNote is string && data.sellerProgressNote.size() <= 1000)) &&
+        (!changed.hasAny(['sharedRemarks']) || (data.sharedRemarks is string && data.sharedRemarks.size() <= 1000)) &&
+        (!changed.hasAny(['vendorResponseNote']) || (data.vendorResponseNote is string && data.vendorResponseNote.size() <= 1000));
     }
 
     function canUpdateFtlLead(r, changed) {
       return
+        // Action 0: Owner/Admin assigns or reassigns a Seller
+        (isOwnerRole(r) &&
+          changed.hasOnly([
+            'assignedSellerUid', 'assignedSellerName', 'assignedSellerEmployeeId',
+            'assignedByUid', 'assignedByName', 'assignedAt', 'assignmentReason',
+            'sellerResponseStatus', 'sellerResponseNote', 'sellerRespondedAt',
+            'leadStatus', 'updatedAt'
+          ]) &&
+          incoming().assignedSellerUid is string && incoming().assignedSellerUid.size() >= 1 &&
+          incoming().assignedByUid == request.auth.uid &&
+          incoming().sellerResponseStatus == 'PENDING'
+        ) ||
         // Action 1: Owner/Admin can approve, reject, share, or advance FTL workflow
         (isOwnerRole(r) &&
           changed.hasOnly([
@@ -169,7 +176,7 @@ service cloud.firestore {
           (incoming().rateStatus != 'RATE_SHARED' ||
             (existing().rateStatus in ['RATE_APPROVED', 'RATE_SHARED'] && incoming().sharedTotalAmount > 0))
         ) ||
-        // Action 2: Supply Team can enter/revise status (never self-approve when approvalRequired != false!)
+        // Action 2: Supply Team can enter/revise status (never self-approve when approvalRequired != false)
         (r == 'SUPPLY_TEAM' &&
           changed.hasOnly([
             'leadStatus', 'rateStatus', 'activeRevisionNumber',
@@ -190,7 +197,19 @@ service cloud.firestore {
           changed.hasOnly(['leadStatus', 'updatedAt']) &&
           incoming().leadStatus in ['TRUCK_ASSIGNED', 'PICKUP', 'IN_TRANSIT', 'DELIVERED', 'POD_SUBMITTED', 'ORDER_COMPLETED']
         ) ||
-        // Action 4: Vendor responds to an EXPLICITLY SHARED quotation only (cannot tamper with rate fields!)
+        // Action 3b: Assigned Seller can accept/reject (reason required), coordinate with Supply, or update progress (ZERO rate access!)
+        (isSellerRole(r) &&
+          existing().assignedSellerUid == request.auth.uid &&
+          changed.hasOnly([
+            'sellerResponseStatus', 'sellerResponseNote', 'sellerRespondedAt',
+            'sellerProgressNote', 'sellerLastActionAt', 'leadStatus', 'updatedAt'
+          ]) &&
+          incoming().rateStatus == existing().rateStatus &&
+          (incoming().sellerResponseStatus != 'REJECTED' ||
+            (incoming().sellerResponseNote is string && incoming().sellerResponseNote.size() >= 3)) &&
+          incoming().leadStatus in ['SELLER_ASSIGNED', 'SELLER_ACCEPTED', 'SELLER_REJECTED', 'RATE_PENDING', 'SUPPLY_REVIEW', 'ORDER_CONFIRMED']
+        ) ||
+        // Action 4: Vendor responds to an EXPLICITLY SHARED quotation only (cannot tamper with rate fields)
         (existing().vendorUserId == request.auth.uid &&
           existing().rateStatus == 'RATE_SHARED' &&
           existing().leadStatus == 'RATE_SHARED' &&
@@ -206,10 +225,25 @@ service cloud.firestore {
         ) ||
         // Action 5: Vendor cancels own lead before order confirmation
         (existing().vendorUserId == request.auth.uid &&
-          existing().leadStatus in ['NEW_LEAD', 'RATE_PENDING', 'SUPPLY_REVIEW', 'RATE_ENTERED', 'PENDING_APPROVAL', 'RATE_FINALISED', 'RATE_SHARED', 'NEGOTIATION'] &&
+          existing().leadStatus in ['NEW_LEAD', 'SELLER_ASSIGNED', 'SELLER_ACCEPTED', 'SELLER_REJECTED', 'RATE_PENDING', 'SUPPLY_REVIEW', 'RATE_ENTERED', 'PENDING_APPROVAL', 'RATE_FINALISED', 'RATE_SHARED', 'NEGOTIATION'] &&
           changed.hasOnly(['leadStatus', 'vendorResponseNote', 'updatedAt']) &&
           incoming().leadStatus == 'CANCELLED'
         );
+    }
+
+    function isValidAssignmentEvent(data, leadId) {
+      return data.leadId is string && data.leadId == leadId &&
+        data.newSellerUid is string && data.newSellerUid.size() >= 1 && data.newSellerUid.size() <= 128 &&
+        data.newSellerName is string && data.newSellerName.size() >= 1 && data.newSellerName.size() <= 120 &&
+        optStr(data, 'newSellerEmployeeId', 40) &&
+        (!('previousSellerUid' in data) || data.previousSellerUid == null || (data.previousSellerUid is string && data.previousSellerUid.size() <= 128)) &&
+        optStr(data, 'previousSellerName', 120) &&
+        optStr(data, 'previousSellerEmployeeId', 40) &&
+        data.assignedByUid is string && data.assignedByUid == request.auth.uid &&
+        data.assignedByName is string && data.assignedByName.size() >= 1 && data.assignedByName.size() <= 120 &&
+        data.actionType in ['ASSIGNED', 'REASSIGNED'] &&
+        optStr(data, 'reason', 1000) &&
+        isValidTimestamp(data.assignedAt);
     }
 
     function isValidInternalRate(data, leadId) {
@@ -329,7 +363,7 @@ service cloud.firestore {
       allow list: if isOwnerOrAdmin();
       allow create: if isValidId(userId) && isOwnerOrAdmin() &&
         incoming().keys().hasAll(['userId', 'role', 'active', 'assignedByUid', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'email', 'displayName', 'role', 'active', 'assignedByUid', 'assignedByName', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'email', 'displayName', 'employeeId', 'role', 'active', 'assignedByUid', 'assignedByName', 'createdAt', 'updatedAt']) &&
         isValidRoleAssignment(incoming(), userId);
       allow update: if isValidId(userId) && isOwnerOrAdmin() &&
         isValidRoleAssignment(incoming(), userId) &&
@@ -355,32 +389,38 @@ service cloud.firestore {
     // --- Central FTL Leads (Zero Internal/Unapproved Rates Stored Here!) ---
     match /ftl_leads/{leadId} {
       allow get: if isValidId(leadId) && isSignedIn() &&
-        (existing().vendorUserId == request.auth.uid || isOperationsStaff());
+        (existing().vendorUserId == request.auth.uid || isOperationsStaff() ||
+          (isSellerRole(callerRole()) && existing().assignedSellerUid == request.auth.uid));
       allow list: if isSignedIn() &&
-        (resource.data.vendorUserId == request.auth.uid || isOperationsStaff());
+        (resource.data.vendorUserId == request.auth.uid || isOperationsStaff() ||
+          (isSellerRole(callerRole()) && resource.data.assignedSellerUid == request.auth.uid));
 
-      // New Lead MUST start strictly as NEW_LEAD + RATE_PENDING with zero rate fields populated!
+      // New Lead MUST start strictly as NEW_LEAD + RATE_PENDING + UNASSIGNED with mandatory pickup/delivery schedule!
       allow create: if isValidId(leadId) && isSignedIn() &&
         incoming().vendorUserId == request.auth.uid &&
         incoming().idempotencyKey == leadId &&
         incoming().keys().hasAll([
           'bookingRef', 'idempotencyKey', 'vendorUserId', 'originCity', 'destCity',
-          'vehicleTypeName', 'goodsName', 'distanceKm', 'leadStatus', 'rateStatus',
-          'activeRevisionNumber', 'vendorResponseStatus', 'createdAt', 'updatedAt'
+          'vehicleTypeName', 'goodsName', 'distanceKm',
+          'pickupDate', 'pickupTime', 'pickupDateTimeIso',
+          'deliveryDate', 'deliveryTime', 'deliveryDateTimeIso',
+          'leadStatus', 'rateStatus', 'activeRevisionNumber', 'vendorResponseStatus',
+          'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
           'bookingRef', 'idempotencyKey', 'vendorUserId', 'vendorName', 'vendorCompany',
           'originCity', 'originAddress', 'destCity', 'destState', 'destAddress',
           'extraLoadingStops', 'extraUnloadingStops', 'vehicleTypeName', 'goodsName',
           'materialDescription', 'weightTons', 'preferredLoadingDate', 'distanceKm',
-          'leadStatus', 'rateStatus', 'activeRevisionNumber', 'vendorResponseStatus',
+          'pickupDate', 'pickupTime', 'pickupDateTimeIso', 'pickupContactName', 'pickupContactMobile',
+          'deliveryDate', 'deliveryTime', 'deliveryDateTimeIso', 'deliveryContactName', 'deliveryContactMobile',
+          'numberOfVehicles', 'quantityDescription', 'loadingInstructions', 'unloadingInstructions',
+          'specialRequirements', 'gstNumber', 'supportingDocName', 'additionalRemarks',
+          'sellerResponseStatus', 'leadStatus', 'rateStatus', 'activeRevisionNumber', 'vendorResponseStatus',
           'createdAt', 'updatedAt'
         ]) &&
         isValidFtlLead(incoming()) &&
-        incoming().leadStatus == 'NEW_LEAD' &&
-        incoming().rateStatus == 'RATE_PENDING' &&
-        incoming().activeRevisionNumber == 0 &&
-        incoming().vendorResponseStatus == 'NONE';
+        (!('sellerResponseStatus' in incoming()) || incoming().sellerResponseStatus == 'UNASSIGNED');
 
       allow update: if isValidId(leadId) && isSignedIn() &&
         incoming().bookingRef == existing().bookingRef &&
@@ -391,6 +431,29 @@ service cloud.firestore {
         canUpdateFtlLead(callerRole(), incoming().diff(existing()).affectedKeys());
 
       allow delete: if false;
+
+      // Append-only Seller Assignment & Reassignment History (Owner/Admin creates; Owner/Ops/assigned Seller reads)
+      match /assignment_history/{eventId} {
+        allow get: if isValidId(leadId) && isValidId(eventId) && isSignedIn() &&
+          (isOperationsStaff() ||
+            (isSellerRole(callerRole()) &&
+              get(/databases/$(database)/documents/ftl_leads/$(leadId)).data.assignedSellerUid == request.auth.uid));
+        allow list: if isValidId(leadId) && isSignedIn() &&
+          (isOperationsStaff() ||
+            (isSellerRole(callerRole()) &&
+              get(/databases/$(database)/documents/ftl_leads/$(leadId)).data.assignedSellerUid == request.auth.uid));
+        allow create: if isValidId(leadId) && isValidId(eventId) && isOwnerOrAdmin() &&
+          incoming().keys().hasAll([
+            'leadId', 'newSellerUid', 'newSellerName', 'assignedByUid', 'assignedByName', 'actionType', 'assignedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'leadId', 'previousSellerUid', 'previousSellerName', 'previousSellerEmployeeId',
+            'newSellerUid', 'newSellerName', 'newSellerEmployeeId',
+            'assignedByUid', 'assignedByName', 'actionType', 'reason', 'assignedAt'
+          ]) &&
+          isValidAssignmentEvent(incoming(), leadId);
+        allow update, delete: if false;
+      }
 
       // Confidential Supply Team Manual Rate Revisions (STRICTLY DENIED to Vendors!)
       match /internal_rates/{rateId} {
@@ -497,7 +560,7 @@ service cloud.firestore {
         incoming().keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityRef', 'details', 'createdAt']) &&
         incoming().keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityRef', 'details', 'createdAt']) &&
         isValidAuditLog(incoming()) &&
-        (isSupplyTeam() || incoming().action in ['FTL_LEAD_CREATED', 'VENDOR_ACCEPTED', 'VENDOR_REJECTED', 'VENDOR_NEGOTIATION_REQUESTED']);
+        (isSupplyTeam() || incoming().action in ['FTL_LEAD_CREATED', 'VENDOR_ACCEPTED', 'VENDOR_REJECTED', 'VENDOR_NEGOTIATION_REQUESTED', 'SELLER_ACCEPTED', 'SELLER_REJECTED', 'SELLER_PROGRESS_UPDATED', 'SELLER_SENT_TO_SUPPLY', 'SELLER_BOOKING_CONFIRMED']);
       allow update, delete: if false;
     }
 

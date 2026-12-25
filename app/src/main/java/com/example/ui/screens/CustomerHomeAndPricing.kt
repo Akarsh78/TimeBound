@@ -1401,9 +1401,19 @@ fun BookingConfirmSheet(
     var selectedGoods by remember(goodsList) {
         mutableStateOf(goodsList.firstOrNull { !it.isRestricted })
     }
-    var materialDescription by remember { mutableStateOf("") }
-    var weightTonsInput by remember { mutableStateOf("") }
-    var preferredDateInput by remember { mutableStateOf("") }
+    var ftlForm by remember(originAddress, destAddress, user?.id) {
+        mutableStateOf(
+            FtlBookingFormState(
+                pickupContactName = user?.fullName.orEmpty(),
+                pickupContactMobile = user?.mobileNumber.orEmpty().filter { it.isDigit() }.take(10),
+                pickupFullAddress = originAddress,
+                deliveryFullAddress = destAddress,
+                vendorCompany = user?.companyName.orEmpty(),
+                gstNumber = user?.gstNumber.orEmpty()
+            )
+        )
+    }
+    var showFtlValidation by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
     val sheetIdempotencyKey = remember(originCity, destCity.name, vehicle.id, loadType) {
         "ftl_${UUID.randomUUID().toString().replace("-", "").take(20)}"
@@ -1642,35 +1652,13 @@ fun BookingConfirmSheet(
 
             if (isFullTruck) {
                 Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = weightTonsInput,
-                    onValueChange = { weightTonsInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text("Approx. Weight in Tons (optional)") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ftl_weight_tons_input")
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = preferredDateInput,
-                    onValueChange = { preferredDateInput = it },
-                    label = { Text("Preferred Loading Date (YYYY-MM-DD, optional)") },
-                    placeholder = { Text("e.g., 2026-12-30") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ftl_loading_date_input")
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = materialDescription,
-                    onValueChange = { materialDescription = it },
-                    label = { Text("Material / Requirement Notes (optional)") },
-                    maxLines = 2,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ftl_material_notes_input")
+                FtlCompleteBookingFormSection(
+                    state = ftlForm,
+                    onStateChange = {
+                        ftlForm = it
+                        errorMsg = null
+                    },
+                    showValidationErrors = showFtlValidation
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Surface(
@@ -1686,14 +1674,14 @@ fun BookingConfirmSheet(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Rate Status: Rate Pending",
+                            text = "Lead Status: New Lead - Unassigned • Rate Pending",
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF92400E)
                             )
                         )
                         Text(
-                            text = "No automatic freight rate is calculated for Full Truck loads. Our Supply Team will review your requirement and share an approved quotation manually.",
+                            text = "No automatic freight rate is calculated for Full Truck loads. Owner assigns a Seller coordinator and our Supply Team manually finalises and shares your approved quotation.",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = Color(0xFF78350F)
                             )
@@ -1780,21 +1768,35 @@ fun BookingConfirmSheet(
                     onClick = {
                         val goods = selectedGoods
                         val uid = user?.id
-                        if (originAddress.isBlank() || originCity.isBlank() || destCity.name.isBlank() || destAddress.isBlank()) {
-                            errorMsg = "Both loading (source) and unloading (destination) locations are required."
+                        val effectiveOriginAddress = if (isFullTruck) ftlForm.pickupFullAddress.trim() else originAddress
+                        val effectiveDestAddress = if (isFullTruck) ftlForm.deliveryFullAddress.trim() else destAddress
+                        if (effectiveOriginAddress.isBlank() || originCity.isBlank() || destCity.name.isBlank() || effectiveDestAddress.isBlank()) {
+                            showFtlValidation = true
+                            errorMsg = "Both complete loading and unloading addresses are required."
                             return@Button
                         }
                         if (goods == null || uid == null) {
                             errorMsg = "Select an allowed goods category."
                             return@Button
                         }
-                        val parsedWeight = weightTonsInput.toDoubleOrNull() ?: 0.0
+                        val validatedSchedule = if (isFullTruck) {
+                            showFtlValidation = true
+                            val result = ftlForm.validate()
+                            if (result.isFailure) {
+                                errorMsg = result.exceptionOrNull()?.message ?: "Complete all mandatory FTL fields."
+                                return@Button
+                            }
+                            result.getOrNull()
+                        } else {
+                            null
+                        }
+                        val parsedWeight = ftlForm.weightTonsInput.toDoubleOrNull() ?: 0.0
                         isSubmitting = true
                         scope.launch {
                             viewModel.repository.createTripBooking(
                                 userId = uid,
                                 originCity = originCity,
-                                originAddress = originAddress,
+                                originAddress = effectiveOriginAddress,
                                 destCity = destCity.name,
                                 destState = destCity.state,
                                 vehicle = vehicle,
@@ -1804,30 +1806,66 @@ fun BookingConfirmSheet(
                                 estimatedFare = if (isFullTruck) 0.0 else liveEstimateFare,
                                 extraLoadingStops = extraLoadStops,
                                 extraUnloadingStops = extraUnloadStops,
-                                destAddress = destAddress,
-                                materialDescription = materialDescription,
+                                destAddress = effectiveDestAddress,
+                                materialDescription = ftlForm.materialDescription,
                                 weightTons = parsedWeight,
-                                preferredLoadingDate = preferredDateInput,
-                                idempotencyKey = if (isFullTruck) sheetIdempotencyKey else null
+                                preferredLoadingDate = validatedSchedule?.pickupDate.orEmpty(),
+                                idempotencyKey = if (isFullTruck) sheetIdempotencyKey else null,
+                                pickupDate = validatedSchedule?.pickupDate.orEmpty(),
+                                pickupTime = validatedSchedule?.pickupTime.orEmpty(),
+                                pickupContactName = ftlForm.pickupContactName,
+                                pickupContactMobile = ftlForm.pickupContactMobile,
+                                deliveryDate = validatedSchedule?.deliveryDate.orEmpty(),
+                                deliveryTime = validatedSchedule?.deliveryTime.orEmpty(),
+                                deliveryContactName = ftlForm.deliveryContactName,
+                                deliveryContactMobile = ftlForm.deliveryContactMobile,
+                                numberOfVehicles = ftlForm.numberOfVehicles,
+                                quantityDescription = ftlForm.quantityDescription,
+                                loadingInstructions = ftlForm.loadingInstructions,
+                                unloadingInstructions = ftlForm.unloadingInstructions,
+                                specialRequirements = ftlForm.specialRequirements,
+                                vendorCompany = ftlForm.vendorCompany.ifBlank { user?.companyName ?: "" },
+                                gstNumber = ftlForm.gstNumber,
+                                supportingDocName = ftlForm.supportingDocName,
+                                supportingDocUri = ftlForm.supportingDocUri,
+                                additionalRemarks = ftlForm.additionalRemarks
                             ).onSuccess { ref ->
-                                if (isFullTruck) {
+                                if (isFullTruck && validatedSchedule != null) {
                                     ftlRateRepository?.createFtlLead(
                                         idempotencyKey = sheetIdempotencyKey,
                                         bookingRef = ref,
-                                        vendorCompany = user?.companyName ?: "",
+                                        vendorCompany = ftlForm.vendorCompany.ifBlank { user?.companyName ?: "" },
                                         originCity = originCity,
-                                        originAddress = originAddress,
+                                        originAddress = effectiveOriginAddress,
                                         destCity = destCity.name,
                                         destState = destCity.state,
-                                        destAddress = destAddress,
+                                        destAddress = effectiveDestAddress,
                                         extraLoadingStops = extraLoadStops,
                                         extraUnloadingStops = extraUnloadStops,
                                         vehicleTypeName = vehicle.name,
                                         goodsName = goods.name,
-                                        materialDescription = materialDescription,
+                                        materialDescription = ftlForm.materialDescription,
                                         weightTons = parsedWeight,
-                                        preferredLoadingDate = preferredDateInput,
-                                        distanceKm = distanceKm
+                                        preferredLoadingDate = validatedSchedule.pickupDate,
+                                        distanceKm = distanceKm,
+                                        pickupDate = validatedSchedule.pickupDate,
+                                        pickupTime = validatedSchedule.pickupTime,
+                                        pickupDateTimeIso = validatedSchedule.pickupDateTimeIso,
+                                        pickupContactName = ftlForm.pickupContactName,
+                                        pickupContactMobile = ftlForm.pickupContactMobile,
+                                        deliveryDate = validatedSchedule.deliveryDate,
+                                        deliveryTime = validatedSchedule.deliveryTime,
+                                        deliveryDateTimeIso = validatedSchedule.deliveryDateTimeIso,
+                                        deliveryContactName = ftlForm.deliveryContactName,
+                                        deliveryContactMobile = ftlForm.deliveryContactMobile,
+                                        numberOfVehicles = ftlForm.numberOfVehicles,
+                                        quantityDescription = ftlForm.quantityDescription,
+                                        loadingInstructions = ftlForm.loadingInstructions,
+                                        unloadingInstructions = ftlForm.unloadingInstructions,
+                                        specialRequirements = ftlForm.specialRequirements,
+                                        gstNumber = ftlForm.gstNumber,
+                                        supportingDocName = ftlForm.supportingDocName,
+                                        additionalRemarks = ftlForm.additionalRemarks
                                     )
                                     cloudRepository?.saveCloudTrip(
                                         bookingRef = ref,
@@ -1841,7 +1879,7 @@ fun BookingConfirmSheet(
                                         status = "Rate Pending"
                                     )
                                     viewModel.clearExtraStops()
-                                    viewModel.showMessage("FTL lead submitted ($ref) • Rate Pending")
+                                    viewModel.showMessage("FTL booking submitted ($ref) • Awaiting Seller assignment")
                                 } else {
                                     cloudRepository?.saveCloudTrip(
                                         bookingRef = ref,

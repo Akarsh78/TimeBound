@@ -11,6 +11,7 @@ import com.example.data.model.AuditLogEntity
 import com.example.data.model.CityEntity
 import com.example.data.model.DriverApplicationEntity
 import com.example.data.model.DriverDetailsEntity
+import com.example.data.model.FtlAssignmentHistoryEntity
 import com.example.data.model.FtlLeadEntity
 import com.example.data.model.FtlRateEntryEntity
 import com.example.data.model.FtlRateHistoryEntity
@@ -49,6 +50,18 @@ interface TimeboundDao {
 
     @Update
     suspend fun updateUser(user: UserEntity)
+
+    @Query("SELECT * FROM users WHERE role = 'SELLER' AND isActive = 1 ORDER BY fullName ASC")
+    fun observeActiveSellers(): Flow<List<UserEntity>>
+
+    @Query("SELECT * FROM users WHERE role = 'SELLER' AND isActive = 1 ORDER BY fullName ASC")
+    suspend fun getActiveSellers(): List<UserEntity>
+
+    @Query("SELECT * FROM users WHERE role = :role ORDER BY fullName ASC")
+    suspend fun getUsersByRole(role: String): List<UserEntity>
+
+    @Query("SELECT * FROM users WHERE role IN ('OWNER', 'SUPER_ADMIN', 'ADMIN') AND isActive = 1 ORDER BY id ASC")
+    suspend fun getOwnerAndAdminUsers(): List<UserEntity>
 
     // --- Cities ---
     @Query("SELECT * FROM cities ORDER BY name ASC")
@@ -232,6 +245,9 @@ interface TimeboundDao {
     @Query("SELECT * FROM ftl_leads WHERE vendorUserId = :vendorUserId ORDER BY updatedAt DESC")
     fun observeFtlLeadsForVendor(vendorUserId: Long): Flow<List<FtlLeadEntity>>
 
+    @Query("SELECT * FROM ftl_leads WHERE assignedSellerUserId = :sellerUserId ORDER BY updatedAt DESC")
+    fun observeFtlLeadsForSeller(sellerUserId: Long): Flow<List<FtlLeadEntity>>
+
     @Query("SELECT * FROM ftl_leads WHERE id = :leadId LIMIT 1")
     suspend fun getFtlLeadById(leadId: Long): FtlLeadEntity?
 
@@ -275,4 +291,17 @@ interface TimeboundDao {
 
     @Insert
     suspend fun insertRateHistory(event: FtlRateHistoryEntity)
+
+    // --- FTL Seller Assignment History (Append-Only) ---
+    @Query("SELECT * FROM ftl_assignment_history WHERE leadId = :leadId ORDER BY createdAt DESC, id DESC")
+    fun observeAssignmentHistoryForLead(leadId: Long): Flow<List<FtlAssignmentHistoryEntity>>
+
+    @Query("SELECT * FROM ftl_assignment_history WHERE leadId = :leadId ORDER BY createdAt DESC, id DESC")
+    suspend fun getAssignmentHistoryForLead(leadId: Long): List<FtlAssignmentHistoryEntity>
+
+    @Query("SELECT * FROM ftl_assignment_history ORDER BY createdAt DESC, id DESC")
+    fun observeAllAssignmentHistory(): Flow<List<FtlAssignmentHistoryEntity>>
+
+    @Insert
+    suspend fun insertAssignmentHistory(event: FtlAssignmentHistoryEntity)
 }

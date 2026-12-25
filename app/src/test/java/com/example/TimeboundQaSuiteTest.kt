@@ -288,9 +288,23 @@ class TimeboundQaSuiteTest {
         repo.saveVehicleType(vehicle.copy(isActive = true), "Admin")
 
         // Full Truck ignores caller-supplied fare and MUST create Rate Pending FTL lead (zero auto-pricing)
+        val cal = java.util.Calendar.getInstance()
+        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        cal.add(java.util.Calendar.DAY_OF_YEAR, 3)
+        val pickupDate = sdf.format(cal.time)
+        cal.add(java.util.Calendar.DAY_OF_YEAR, 2)
+        val deliveryDate = sdf.format(cal.time)
         val ftlRef = repo.createTripBooking(
             customer.id, "Noida", "Sector 6", "Lucknow", "UP",
-            vehicle, allowed, "Full Truck", 500, 1.0
+            vehicle, allowed, "Full Truck", 500, 1.0,
+            pickupDate = pickupDate,
+            pickupTime = "09:30",
+            pickupContactName = "Rajesh Kumar",
+            pickupContactMobile = "9876543211",
+            deliveryDate = deliveryDate,
+            deliveryTime = "18:00",
+            deliveryContactName = "Anil Gupta",
+            deliveryContactMobile = "9876543212"
         ).getOrThrow()
         val storedFtlTrip = repo.observeTrips(customer.id).first().first { it.bookingRef == ftlRef }
         assertEquals(0.0, storedFtlTrip.estimatedFare, 0.001)
@@ -501,15 +515,38 @@ class TimeboundQaSuiteTest {
         val loadingStops = listOf("Sector 62 Warehouse, Noida", "Okhla Phase 2, Delhi")
         val unloadingStops = listOf("Kanpur Industrial Area")
 
+        val cal = java.util.Calendar.getInstance()
+        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        cal.add(java.util.Calendar.DAY_OF_YEAR, 3)
+        val pickupDate = sdf.format(cal.time)
+        cal.add(java.util.Calendar.DAY_OF_YEAR, 2)
+        val deliveryDate = sdf.format(cal.time)
+
         val baseRef = repo.createTripBooking(
             customer.id, "Noida", "Sector 6", "Lucknow", "UP",
-            vehicle, allowed, "Full Truck", 500, 1000.0
+            vehicle, allowed, "Full Truck", 500, 1000.0,
+            pickupDate = pickupDate,
+            pickupTime = "09:30",
+            pickupContactName = "Rajesh Kumar",
+            pickupContactMobile = "9876543211",
+            deliveryDate = deliveryDate,
+            deliveryTime = "18:00",
+            deliveryContactName = "Anil Gupta",
+            deliveryContactMobile = "9876543212"
         ).getOrThrow()
         val multiStopRef = repo.createTripBooking(
             customer.id, "Noida", "Sector 6", "Lucknow", "UP",
             vehicle, allowed, "Full Truck", 500, 1000.0,
             extraLoadingStops = loadingStops,
-            extraUnloadingStops = unloadingStops
+            extraUnloadingStops = unloadingStops,
+            pickupDate = pickupDate,
+            pickupTime = "09:30",
+            pickupContactName = "Rajesh Kumar",
+            pickupContactMobile = "9876543211",
+            deliveryDate = deliveryDate,
+            deliveryTime = "18:00",
+            deliveryContactName = "Anil Gupta",
+            deliveryContactMobile = "9876543212"
         ).getOrThrow()
 
         val trips = repo.observeTrips(customer.id).first()

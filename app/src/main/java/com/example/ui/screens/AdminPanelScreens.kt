@@ -77,8 +77,10 @@ import com.example.ui.screens.admin.AdminOverviewTab
 import com.example.ui.screens.admin.AdminVehiclesTab
 import com.example.ui.screens.admin.CityEditorDialog
 import com.example.ui.screens.admin.DriverReviewDialog
+import com.example.ui.screens.admin.FtlLeadRateDetailPanel
 import com.example.ui.screens.admin.FtlLeadsDashboardTab
 import com.example.ui.screens.admin.GoodsEditorDialog
+import com.example.ui.screens.admin.OwnerCommandDashboardTab
 import com.example.ui.screens.admin.TeamRolesTab
 import com.example.ui.screens.admin.VehicleEditorDialog
 import com.example.ui.theme.JetBrainsMono
@@ -131,7 +133,12 @@ fun AdminPanelScreen(
     }
     val ftlBadgeCount = ftlMetrics.awaitingRates + ftlMetrics.pendingApproval
 
-    val sections = remember(pendingKycCount, ftlBadgeCount, actorRole) {
+    val ftlOwnerMetrics by viewModel.ftlOwnerMetrics.collectAsStateWithLifecycle()
+    val ftlSettings by viewModel.ftlSettings.collectAsStateWithLifecycle()
+    val allFtlLeads by viewModel.allFtlLeads.collectAsStateWithLifecycle()
+    val ownerBadgeCount = ftlOwnerMetrics.unassignedLeads + ftlOwnerMetrics.rejectedBySellers
+
+    val sections = remember(pendingKycCount, ftlBadgeCount, ownerBadgeCount, actorRole) {
         if (actorRole == UserRole.SUPPLY_TEAM) {
             listOf(
                 AdminNavSection(0, "FTL Leads", Icons.Rounded.RequestQuote, ftlBadgeCount),
@@ -140,6 +147,7 @@ fun AdminPanelScreen(
             )
         } else {
             buildList {
+                add(AdminNavSection(8, "Owner Command", Icons.Rounded.Dashboard, ownerBadgeCount))
                 add(AdminNavSection(0, "FTL Leads", Icons.Rounded.RequestQuote, ftlBadgeCount))
                 add(AdminNavSection(1, "Overview", Icons.Rounded.Dashboard))
                 add(AdminNavSection(2, "Driver KYC", Icons.Rounded.VerifiedUser, pendingKycCount))
@@ -154,7 +162,10 @@ fun AdminPanelScreen(
         }
     }
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember(actorRole) {
+        mutableIntStateOf(if (actorRole == UserRole.SUPPLY_TEAM) 0 else 8)
+    }
+    var ownerDetailLeadId by remember { mutableStateOf<Long?>(null) }
     var reviewApp by remember { mutableStateOf<DriverApplicationSummary?>(null) }
     var editingCity by remember { mutableStateOf<CityEntity?>(null) }
     var editingVehicle by remember { mutableStateOf<VehicleTypeEntity?>(null) }
@@ -194,6 +205,27 @@ fun AdminPanelScreen(
 
         val sectionBody: @Composable () -> Unit = {
             when (selectedTab) {
+                8 -> {
+                    val activeOwnerLead = allFtlLeads.firstOrNull { it.id == ownerDetailLeadId }
+                    if (activeOwnerLead != null) {
+                        FtlLeadRateDetailPanel(
+                            lead = activeOwnerLead,
+                            settings = ftlSettings,
+                            actorName = adminName,
+                            actorRole = actorRole,
+                            viewModel = viewModel,
+                            onClose = { ownerDetailLeadId = null }
+                        )
+                    } else {
+                        OwnerCommandDashboardTab(
+                            viewModel = viewModel,
+                            actorUserId = user?.id ?: 0L,
+                            actorName = adminName,
+                            actorRole = actorRole,
+                            onOpenLeadDetail = { ownerDetailLeadId = it.id }
+                        )
+                    }
+                }
                 0 -> FtlLeadsDashboardTab(
                     viewModel = viewModel,
                     actorName = adminName,

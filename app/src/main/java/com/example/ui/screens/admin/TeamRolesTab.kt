@@ -62,7 +62,8 @@ fun TeamRolesTab(
     var targetUid by remember { mutableStateOf("") }
     var targetEmail by remember { mutableStateOf("") }
     var targetName by remember { mutableStateOf("") }
-    var selectedRole by remember { mutableStateOf(UserRole.SUPPLY_TEAM) }
+    var targetEmployeeId by remember { mutableStateOf("") }
+    var selectedRole by remember { mutableStateOf(UserRole.SELLER) }
     var isActive by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -114,9 +115,16 @@ fun TeamRolesTab(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        OutlinedTextField(
+                            value = targetEmployeeId,
+                            onValueChange = { targetEmployeeId = it.uppercase() },
+                            label = { Text("Employee ID (e.g. EMP-SL-103)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("role_employee_id_input")
+                        )
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(
-                                listOf(UserRole.SUPPLY_TEAM, UserRole.OPERATIONS, UserRole.ADMIN, UserRole.OWNER, UserRole.CUSTOMER)
+                                listOf(UserRole.SELLER, UserRole.SUPPLY_TEAM, UserRole.OPERATIONS, UserRole.ADMIN, UserRole.OWNER, UserRole.CUSTOMER)
                             ) { roleOption ->
                                 FilterChip(
                                     selected = selectedRole == roleOption,
@@ -146,12 +154,14 @@ fun TeamRolesTab(
                                         targetEmail = targetEmail,
                                         targetDisplayName = targetName,
                                         role = selectedRole,
-                                        active = isActive
+                                        active = isActive,
+                                        employeeId = targetEmployeeId
                                     ).onSuccess {
                                         viewModel.showMessage("Role $selectedRole assigned.")
                                         targetUid = ""
                                         targetEmail = ""
                                         targetName = ""
+                                        targetEmployeeId = ""
                                     }.onFailure { errorMsg = it.message }
                                 }
                             },
