@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.decodeStopList
+import com.example.data.security.SecurityUtils
 import com.example.ui.MainViewModel
 import com.example.ui.components.RouteConnectorLine
 import com.example.ui.components.TruckThumbnail
@@ -418,12 +419,24 @@ fun CustomerProfileScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val gstCheck = SecurityUtils.verifyGstNumber(gstNumber)
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name") }, singleLine = true)
                     OutlinedTextField(value = company, onValueChange = { company = it }, label = { Text("Company Name") }, singleLine = true)
                     OutlinedTextField(
                         value = gstNumber,
                         onValueChange = { gstNumber = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(15) },
-                        label = { Text("GST Registration No.") },
+                        label = { Text("GST Registration No. (15 chars)") },
+                        placeholder = { Text("e.g. 07AABCT1234F1ZS") },
+                        isError = gstNumber.isNotEmpty() && !gstCheck.isValid,
+                        supportingText = {
+                            if (gstNumber.isNotEmpty()) {
+                                Text(
+                                    if (gstCheck.isValid) "Valid • ${gstCheck.stateName} • ${gstCheck.entityType}"
+                                    else gstCheck.error ?: "Invalid GSTIN",
+                                    color = if (gstCheck.isValid) TimeboundGreen else TimeboundRed
+                                )
+                            }
+                        },
                         singleLine = true
                     )
                     OutlinedTextField(value = officialEmail, onValueChange = { officialEmail = it }, label = { Text("Official Mail ID") }, singleLine = true)
@@ -821,10 +834,11 @@ fun CustomerTripsScreen(
                             HorizontalDivider(color = TimeboundBorder)
                             Spacer(modifier = Modifier.height(10.dp))
                             val isRatePendingTrip = trip.loadType == "Full Truck" && trip.estimatedFare <= 0.0
-                            val (tripMin, tripMax) = if (isRatePendingTrip) {
-                                0.0 to 0.0
-                            } else if (trip.estimatedFareMax > trip.estimatedFareMin) {
+                            val hasIndicativeRange = trip.estimatedFareMax > trip.estimatedFareMin && trip.estimatedFareMin > 0.0
+                            val (tripMin, tripMax) = if (hasIndicativeRange) {
                                 trip.estimatedFareMin to trip.estimatedFareMax
+                            } else if (isRatePendingTrip) {
+                                0.0 to 0.0
                             } else {
                                 computeEstimateRange(trip.estimatedFare)
                             }
@@ -848,20 +862,42 @@ fun CustomerTripsScreen(
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     if (isRatePendingTrip) {
-                                        Text(
-                                            "Rate Pending",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                color = Color(0xFFD97706),
-                                                fontWeight = FontWeight.Bold
+                                        if (hasIndicativeRange) {
+                                            Text(
+                                                "Est. range",
+                                                style = MaterialTheme.typography.labelSmall.copy(color = TimeboundTextSecondary)
                                             )
-                                        )
-                                        Text(
-                                            "Supply quote",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                color = TimeboundTextMuted,
-                                                fontSize = 10.sp
+                                            Text(
+                                                formatFareRange(tripMin, tripMax),
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    color = TimeboundInk,
+                                                    fontWeight = FontWeight.Bold
+                                                )
                                             )
-                                        )
+                                            Text(
+                                                "Supply finalises",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = Color(0xFFD97706),
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp
+                                                )
+                                            )
+                                        } else {
+                                            Text(
+                                                "Rate Pending",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = Color(0xFFD97706),
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            )
+                                            Text(
+                                                "Supply finalises",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = TimeboundTextMuted,
+                                                    fontSize = 10.sp
+                                                )
+                                            )
+                                        }
                                     } else {
                                         Text(
                                             if (trip.loadType == "Full Truck") "Approved quote" else "Est. budget",
@@ -906,7 +942,12 @@ fun CustomerTripsScreen(
                                             if (extraLoad.isNotEmpty()) append("\nExtra Loading: ${extraLoad.joinToString(", ")}")
                                             if (extraUnload.isNotEmpty()) append("\nExtra Unloading: ${extraUnload.joinToString(", ")}")
                                         }
-                                        val rateLine = if (isRatePendingTrip) "Rate: Rate Pending (Supply Team Review)" else "Quote/Budget: ${formatFareRange(tripMin, tripMax)}"
+                                        val rateLine = when {
+                                            isRatePendingTrip && hasIndicativeRange ->
+                                                "Est. Range: ${formatFareRange(tripMin, tripMax)} (Indicative — Supply Team finalises)"
+                                            isRatePendingTrip -> "Rate: Rate Pending (Supply Team finalises)"
+                                            else -> "Quote/Budget: ${formatFareRange(tripMin, tripMax)}"
+                                        }
                                         val summary = "TIME BOUND Booking ${trip.bookingRef}\n" +
                                             "Route: ${trip.originCity} → ${trip.destCity} (${trip.distanceKm} km)$stopsLine\n" +
                                             "Truck: ${trip.vehicleTypeName} (${trip.loadType})\n" +
@@ -1065,10 +1106,11 @@ fun CustomerPaymentScreen(viewModel: MainViewModel) {
         } else {
             trips.forEach { trip ->
                 val isRatePendingTrip = trip.loadType == "Full Truck" && trip.estimatedFare <= 0.0
-                val (minF, maxF) = if (isRatePendingTrip) {
-                    0.0 to 0.0
-                } else if (trip.estimatedFareMax > trip.estimatedFareMin) {
+                val hasIndicativeRange = trip.estimatedFareMax > trip.estimatedFareMin && trip.estimatedFareMin > 0.0
+                val (minF, maxF) = if (hasIndicativeRange) {
                     trip.estimatedFareMin to trip.estimatedFareMax
+                } else if (isRatePendingTrip) {
+                    0.0 to 0.0
                 } else {
                     computeEstimateRange(trip.estimatedFare)
                 }
@@ -1094,8 +1136,13 @@ fun CustomerPaymentScreen(viewModel: MainViewModel) {
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             if (isRatePendingTrip) {
-                                Text("Pending quote", style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFD97706)))
-                                Text("Rate Pending", fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                                if (hasIndicativeRange) {
+                                    Text("Est. • Supply finalises", style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFD97706)))
+                                    Text(formatFareRange(minF, maxF), fontWeight = FontWeight.Bold, color = TimeboundNavy)
+                                } else {
+                                    Text("Pending quote", style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFD97706)))
+                                    Text("Rate Pending", fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                                }
                             } else {
                                 Text(
                                     if (trip.loadType == "Full Truck") "Approved quote" else "Est. range",

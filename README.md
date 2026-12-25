@@ -159,11 +159,10 @@ On first launch, `TimeboundDatabase.seedIfEmpty(...)` initializes realistic samp
 | Bengaluru | Karnataka | 2,140 |
 | Chennai | Tamil Nadu | 2,170 |
 
-### Vehicle Types & Rate Cards (6)
+### Vehicle Types & Rate Cards (5)
 | Vehicle Name | Body | Capacity | Dimensions | Min Fare | Per-km Rate | Extra Charges |
 | --- | :---: | :---: | --- | :---: | :---: | :---: |
 | Tata Ace • 7ft | 7ft | 1.0 ton | 7ft × 4.8ft × 4.8ft | ₹1,800 | ₹16/km | ₹480 |
-| Bolero • 8ft | 8ft | 1.5 ton | 8ft × 5.5ft × 5ft | ₹2,000 | ₹16/km | ₹280 |
 | 14 Feet Truck | 14ft | 4.0 ton | 14ft × 6ft × 6ft | ₹4,200 | ₹28/km | ₹650 |
 | Half Daala • 32ft | 32ft | 9.0 ton | 32ft × 8ft × 4ft | ₹10,500 | ₹58/km | ₹840 |
 | Container • 32ft | 32ft | 18.0 ton | 32ft × 8ft × 8.5ft | ₹9,500 | ₹52/km | ₹1,060 |

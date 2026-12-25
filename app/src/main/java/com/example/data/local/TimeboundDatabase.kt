@@ -340,6 +340,10 @@ abstract class TimeboundDatabase : RoomDatabase() {
                         )
                     )
                 }
+                // Deactivate discontinued Bolero vehicle type on existing installed databases
+                db.openHelper.writableDatabase.execSQL(
+                    "UPDATE vehicle_types SET isActive = 0 WHERE LOWER(name) LIKE '%bolero%'"
+                )
             }
             if (dao.countCities() > 0) return
 
@@ -365,19 +369,6 @@ abstract class TimeboundDatabase : RoomDatabase() {
                     minimumFare = 1800.0,
                     perKmRate = 16.0,
                     additionalCharges = 480.0
-                )
-            )
-            dao.insertVehicleType(
-                VehicleTypeEntity(
-                    name = "Bolero • 8ft",
-                    bodyLength = "8ft",
-                    weightCapacityTons = 1.5,
-                    dimensions = "8ft x 5.5ft x 5ft",
-                    description = "Reliable pickup truck for agile intercity dispatch.",
-                    imageKey = "ace",
-                    minimumFare = 2000.0,
-                    perKmRate = 16.0,
-                    additionalCharges = 280.0
                 )
             )
             val containerId = dao.insertVehicleType(

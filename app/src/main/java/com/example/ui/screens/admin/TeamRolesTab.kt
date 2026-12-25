@@ -104,14 +104,14 @@ fun TeamRolesTab(
                         OutlinedTextField(
                             value = targetEmail,
                             onValueChange = { targetEmail = it },
-                            label = { Text("Email (optional)") },
+                            label = { Text("Email") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = targetName,
                             onValueChange = { targetName = it },
-                            label = { Text("Display Name (optional)") },
+                            label = { Text("Display Name") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )

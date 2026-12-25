@@ -22,6 +22,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -133,21 +134,61 @@ class TimeboundQaSuiteTest {
             repo.registerUser("Valid User", "9123456780", "bad-email", "123456", UserRole.CUSTOMER).isFailure
         )
 
-        // Valid signup succeeds
-        val ok = repo.registerUser("Priya Sharma", "9123456781", "priya@logistics.in", "Strong@123", UserRole.CUSTOMER, "Sharma Cargo")
+        // Valid signup succeeds with all authentic customer business fields
+        val ok = repo.registerUser(
+            fullName = "Priya Sharma",
+            mobileNumber = "9123456781",
+            email = "priya@logistics.in",
+            password = "Strong@123",
+            role = UserRole.CUSTOMER,
+            companyName = "Sharma Cargo Pvt Ltd",
+            gstNumber = "07AABCT1234F1ZS",
+            officialEmail = "ops@logistics.in",
+            accountsEmail = "accounts@logistics.in"
+        )
         assertTrue(ok.isSuccess)
         val user = ok.getOrThrow()
         assertEquals(UserRole.CUSTOMER, user.role)
 
         // Duplicate mobile rejected
         assertTrue(
-            repo.registerUser("Duplicate Mobile", "9123456781", "other@logistics.in", "Strong@123", UserRole.CUSTOMER).isFailure
+            repo.registerUser(
+                "Duplicate Mobile", "9123456781", "other@logistics.in", "Strong@123",
+                UserRole.CUSTOMER, "Other Cargo Pvt Ltd", "27AAACT5678M1ZO",
+                "ops@other.in", "accounts@other.in"
+            ).isFailure
         )
 
         // Duplicate email rejected
         assertTrue(
-            repo.registerUser("Duplicate Email", "9123456782", "PRIYA@LOGISTICS.IN", "Strong@123", UserRole.CUSTOMER).isFailure
+            repo.registerUser(
+                "Duplicate Email", "9123456782", "PRIYA@LOGISTICS.IN", "Strong@123",
+                UserRole.CUSTOMER, "Other Cargo Pvt Ltd", "27AAACT5678M1ZO",
+                "ops@other.in", "accounts@other.in"
+            ).isFailure
         )
+
+        // Duplicate GSTIN rejected
+        assertTrue(
+            repo.registerUser(
+                "Duplicate GST", "9123456783", "fresh@logistics.in", "Strong@123",
+                UserRole.CUSTOMER, "Fresh Cargo Pvt Ltd", "07AABCT1234F1ZS",
+                "ops@fresh.in", "accounts@fresh.in"
+            ).isFailure
+        )
+
+        // Fake / placeholder / disposable / weak values rejected
+        assertNotNull(SecurityUtils.validateAuthenticMobile("9999999999"))
+        assertNotNull(SecurityUtils.validateAuthenticMobile("8000000000"))
+        assertNull(SecurityUtils.validateAuthenticMobile("9123456784"))
+        assertNotNull(SecurityUtils.validateAuthenticEmail("user@mailinator.com", "Email"))
+        assertNotNull(SecurityUtils.validateAuthenticEmail("user@example.com", "Email"))
+        assertNotNull(SecurityUtils.validateCompanyName("test"))
+        assertNotNull(SecurityUtils.validateCompanyName("NA"))
+        assertNotNull(SecurityUtils.validatePasswordError("123456"))
+        assertNotNull(SecurityUtils.validatePasswordError("password123"))
+        assertNotNull(SecurityUtils.validatePasswordError("StrongPass"))
+        assertNull(SecurityUtils.validatePasswordError("FleetOps@2026"))
     }
 
     @Test
@@ -200,7 +241,17 @@ class TimeboundQaSuiteTest {
     fun `profile email validation and wallet recharge bounds are enforced`() = runBlocking {
         val customer = db.dao().getUserByMobile("9876543210")!!
         assertTrue(repo.updateProfile(customer.id, "Akarsh", "Adclan", "bad-email").isFailure)
-        assertTrue(repo.updateProfile(customer.id, "Akarsh K", "Adclan Media", "akarsh@timebound.in").isSuccess)
+        assertTrue(
+            repo.updateProfile(
+                userId = customer.id,
+                fullName = "Akarsh K",
+                companyName = "Adclan Media",
+                email = "akarsh@timebound.in",
+                gstNumber = "07AABCT1234F1ZS",
+                officialEmail = "ops@adclan.in",
+                accountsEmail = "accounts@adclan.in"
+            ).isSuccess
+        )
 
         assertTrue(repo.rechargeWallet(customer.id, -500.0).isFailure)
         assertTrue(repo.rechargeWallet(customer.id, 0.0).isFailure)
@@ -445,33 +496,54 @@ class TimeboundQaSuiteTest {
 
     @Test
     fun `customer signup validates and saves GST number official mail and accounts mail`() = runBlocking {
-        assertTrue(SecurityUtils.isValidGstNumber("07ABCDE1234F1Z5"))
-        assertTrue(SecurityUtils.isValidGstNumber("07-abcde-1234f1z5"))
-        assertEquals("07ABCDE1234F1Z5", SecurityUtils.normalizeGst("07-abcde-1234f1z5"))
-        assertFalse(SecurityUtils.isValidGstNumber("INVALIDGST"))
+        // Real checksum + state + PAN entity type checks
+        val delhiCo = SecurityUtils.verifyGstNumber("07AABCT1234F1ZS")
+        assertTrue(delhiCo.isValid)
+        assertEquals("Delhi", delhiCo.stateName)
+        assertEquals("Company", delhiCo.entityType)
 
+        assertTrue(SecurityUtils.isValidGstNumber("07-aabct-1234f1zs"))
+        assertEquals("07AABCT1234F1ZS", SecurityUtils.normalizeGst("07-aabct-1234f1zs"))
+        assertFalse(SecurityUtils.isValidGstNumber("INVALIDGST"))
+        assertFalse(SecurityUtils.isValidGstNumber("07ABCDE1234F1Z5")) // invalid PAN entity + bad checksum
+        assertFalse(SecurityUtils.isValidGstNumber("96AABCT1234F1ZS")) // invalid state code
+        assertFalse(SecurityUtils.isValidGstNumber("07AABCT1234F1Z0")) // wrong checksum char
+        assertTrue(SecurityUtils.isValidGstNumber("27AAACR5055K1Z7"))
+        assertTrue(SecurityUtils.isValidGstNumber("29AAACG0569P1Z3"))
+
+        // Blank GST rejected for Customer
+        assertTrue(
+            repo.registerUser(
+                fullName = "GST Blank", mobileNumber = "9111111100", email = "g0@co.in",
+                password = "Valid@2026", role = UserRole.CUSTOMER,
+                companyName = "Apex Freight Pvt Ltd", gstNumber = "",
+                officialEmail = "ops@co.in", accountsEmail = "billing@co.in"
+            ).isFailure
+        )
         // Invalid GST rejected
         assertTrue(
             repo.registerUser(
                 fullName = "GST Fail", mobileNumber = "9111111101", email = "g1@co.in",
-                password = "Password@1", role = UserRole.CUSTOMER,
-                companyName = "Co", gstNumber = "BADGST"
+                password = "Valid@2026", role = UserRole.CUSTOMER,
+                companyName = "Apex Freight Pvt Ltd", gstNumber = "BADGST",
+                officialEmail = "ops@co.in", accountsEmail = "billing@co.in"
             ).isFailure
         )
         // Invalid official mail rejected
         assertTrue(
             repo.registerUser(
                 fullName = "Official Fail", mobileNumber = "9111111102", email = "g2@co.in",
-                password = "Password@1", role = UserRole.CUSTOMER,
-                companyName = "Co", gstNumber = "07ABCDE1234F1Z5", officialEmail = "bad-email"
+                password = "Valid@2026", role = UserRole.CUSTOMER,
+                companyName = "Apex Freight Pvt Ltd", gstNumber = "07AABCT1234F1ZS",
+                officialEmail = "bad-email", accountsEmail = "billing@co.in"
             ).isFailure
         )
         // Invalid accounts mail rejected
         assertTrue(
             repo.registerUser(
                 fullName = "Accounts Fail", mobileNumber = "9111111103", email = "g3@co.in",
-                password = "Password@1", role = UserRole.CUSTOMER,
-                companyName = "Co", gstNumber = "07ABCDE1234F1Z5",
+                password = "Valid@2026", role = UserRole.CUSTOMER,
+                companyName = "Apex Freight Pvt Ltd", gstNumber = "07AABCT1234F1ZS",
                 officialEmail = "ops@co.in", accountsEmail = "not-an-email"
             ).isFailure
         )
@@ -479,14 +551,14 @@ class TimeboundQaSuiteTest {
         // Valid signup persists all three normalized fields
         val created = repo.registerUser(
             fullName = "Vendor Lead", mobileNumber = "9111111104", email = "vendor@co.in",
-            password = "Password@1", role = UserRole.CUSTOMER,
+            password = "Valid@2026", role = UserRole.CUSTOMER,
             companyName = "Vendor Logistics Pvt Ltd",
-            gstNumber = "07 abcde1234f1z5",
+            gstNumber = "07 aabct1234f1zs",
             officialEmail = "Official@Co.in",
             accountsEmail = "Accounts@Co.in"
         ).getOrThrow()
 
-        assertEquals("07ABCDE1234F1Z5", created.gstNumber)
+        assertEquals("07AABCT1234F1ZS", created.gstNumber)
         assertEquals("official@co.in", created.officialEmail)
         assertEquals("accounts@co.in", created.accountsEmail)
 
@@ -495,13 +567,13 @@ class TimeboundQaSuiteTest {
         assertTrue(
             repo.updateProfile(
                 created.id, "Vendor Lead", "Vendor Co", "vendor@co.in",
-                gstNumber = "27AABCU9603R1ZM",
+                gstNumber = "27AAACT5678M1ZO",
                 officialEmail = "desk@vendor.in",
                 accountsEmail = "billing@vendor.in"
             ).isSuccess
         )
         val reloaded = db.dao().getUserById(created.id)!!
-        assertEquals("27AABCU9603R1ZM", reloaded.gstNumber)
+        assertEquals("27AAACT5678M1ZO", reloaded.gstNumber)
         assertEquals("desk@vendor.in", reloaded.officialEmail)
         assertEquals("billing@vendor.in", reloaded.accountsEmail)
     }

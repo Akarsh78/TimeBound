@@ -816,16 +816,13 @@ fun CustomerHomeScreen(
             ) session.routeDistanceKm?.roundToInt()?.coerceAtLeast(1) else null
 
             items(activeVehicles.take(2), key = { it.id }) { vehicle ->
-                val (_, fare) = if (isFullTruckMode) {
-                    0 to 0.0
-                } else {
-                    viewModel.calculateEstimate(
-                        vehicle = vehicle,
-                        originCityName = session.originCity,
-                        destCity = selectedDestCity,
-                        overrideDistanceKm = liveRoadKm
-                    )
-                }
+                val (_, fare) = viewModel.calculateEstimate(
+                    vehicle = vehicle,
+                    originCityName = session.originCity,
+                    destCity = selectedDestCity,
+                    isPartLoad = !isFullTruckMode,
+                    overrideDistanceKm = liveRoadKm
+                )
                 RoutePriceCard(
                     originCity = session.originCity,
                     originState = originCityState,
@@ -1284,16 +1281,13 @@ fun RoutePriceExplorerScreen(
 
                 val isFullTruckMode = selectedLoadType == "Full Truck"
                 items(activeVehicles, key = { it.id }) { vehicle ->
-                    val (_, fare) = if (isFullTruckMode) {
-                        0 to 0.0
-                    } else {
-                        viewModel.calculateEstimate(
-                            vehicle = vehicle,
-                            originCityName = session.originCity,
-                            destCity = selectedDestCity,
-                            overrideDistanceKm = liveRoadKm
-                        )
-                    }
+                    val (_, fare) = viewModel.calculateEstimate(
+                        vehicle = vehicle,
+                        originCityName = session.originCity,
+                        destCity = selectedDestCity,
+                        isPartLoad = !isFullTruckMode,
+                        overrideDistanceKm = liveRoadKm
+                    )
                     RoutePriceCard(
                         originCity = session.originCity,
                         originState = originState,
@@ -1321,7 +1315,7 @@ fun RoutePriceExplorerScreen(
                         ) {
                             Text(
                                 text = when {
-                                    isFullTruckMode -> "FTL rates are manually prepared and approved by the Supply Team. Submit a lead to receive a final quotation."
+                                    isFullTruckMode -> "Showing indicative FTL price range • Supply Team manually finalises and approves your final quotation."
                                     isMatchingLiveRoute -> "Live road distance via ${session.routeProvider ?: "Routing API"} (${liveRoadKm ?: 0} km) • Showing Part Load estimated budget range"
                                     else -> "Showing Part Load estimated budget range • final fare confirmed after booking"
                                 },
@@ -1424,7 +1418,15 @@ fun BookingConfirmSheet(
     val extraLoadStops = if (isFullTruck) session.extraLoadingStops else emptyList()
     val extraUnloadStops = if (isFullTruck) session.extraUnloadingStops else emptyList()
     val extraStopsCount = extraLoadStops.size + extraUnloadStops.size
-    // Auto-fare ONLY for Part Load; Full Truck stays strictly 0.0 / Rate Pending!
+    // Indicative estimate range is shown to vendors for budgeting ONLY.
+    // For Full Truck, final rate stays strictly 0.0 / Rate Pending until Supply Team finalises!
+    val indicativeFtlFare = remember(vehicle, distanceKm, extraStopsCount) {
+        val raw = vehicle.minimumFare + (distanceKm * vehicle.perKmRate) + vehicle.additionalCharges + (extraStopsCount * 1500.0)
+        ((raw / 100.0).roundToInt() * 100).toDouble()
+    }
+    val (ftlUnitMin, ftlUnitMax) = remember(indicativeFtlFare) {
+        computeEstimateRange(indicativeFtlFare)
+    }
     val liveEstimateFare = remember(vehicle, distanceKm, loadType) {
         if (isFullTruck) {
             0.0
@@ -1661,6 +1663,47 @@ fun BookingConfirmSheet(
                     showValidationErrors = showFtlValidation
                 )
                 Spacer(modifier = Modifier.height(12.dp))
+                val truckCount = ftlForm.numberOfVehicles.coerceAtLeast(1)
+                val estMinTotal = ftlUnitMin * truckCount
+                val estMaxTotal = ftlUnitMax * truckCount
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = TimeboundCanvas,
+                    border = BorderStroke(1.dp, TimeboundBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ftl_estimate_range_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (truckCount > 1) "Estimated Range ($truckCount trucks)" else "Estimated Price Range",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, color = TimeboundInk)
+                            )
+                            Text(
+                                text = if (truckCount > 1) {
+                                    "${formatFareRange(ftlUnitMin, ftlUnitMax)} per truck • indicative only"
+                                } else {
+                                    "Indicative budget • final rate by Supply Team"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(color = TimeboundTextSecondary)
+                            )
+                        }
+                        Text(
+                            text = formatFareRange(estMinTotal, estMaxTotal),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = JetBrainsMono,
+                                color = TimeboundNavy,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = Color(0xFFFFF8E1),
@@ -1674,14 +1717,14 @@ fun BookingConfirmSheet(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Lead Status: New Lead - Unassigned • Rate Pending",
+                            text = "Estimate Only • Final Rate by Supply Team",
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF92400E)
                             )
                         )
                         Text(
-                            text = "No automatic freight rate is calculated for Full Truck loads. Owner assigns a Seller coordinator and our Supply Team manually finalises and shares your approved quotation.",
+                            text = "This range is indicative and not a final quote. Our Owner assigns a Seller coordinator and the Supply Team manually finalises and shares your approved quotation.",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = Color(0xFF78350F)
                             )

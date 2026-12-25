@@ -298,28 +298,65 @@ fun RoutePriceCard(
                 }
 
                 if (showRateQuotePending) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = TimeboundAmberBg
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            horizontalAlignment = Alignment.End
-                        ) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        if (estimatedFare > 0.0) {
+                            val (rangeMin, rangeMax) = computeEstimateRange(estimatedFare)
                             Text(
-                                text = "Rate Pending",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = TimeboundAmber,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            )
-                            Text(
-                                text = "Manual quote",
+                                text = "Est. range",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = TimeboundTextSecondary,
-                                    fontSize = 10.sp
+                                    fontStyle = FontStyle.Italic
                                 )
                             )
+                            Text(
+                                text = formatFareRange(rangeMin, rangeMax),
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    color = TimeboundTextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                ),
+                                maxLines = 1
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = TimeboundAmberBg
+                            ) {
+                                Text(
+                                    text = "Supply finalises",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = TimeboundAmber,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp
+                                    ),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = TimeboundAmberBg
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    horizontalAlignment = Alignment.End
+                                ) {
+                                    Text(
+                                        text = "Rate Pending",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = TimeboundAmber,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                    Text(
+                                        text = "Supply finalises",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = TimeboundTextSecondary,
+                                            fontSize = 10.sp
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
                 } else {

@@ -36,6 +36,9 @@ interface TimeboundDao {
     @Query("SELECT * FROM users WHERE email = :email LIMIT 1")
     suspend fun getUserByEmail(email: String): UserEntity?
 
+    @Query("SELECT * FROM users WHERE gstNumber = :gstNumber AND gstNumber != '' LIMIT 1")
+    suspend fun getUserByGstNumber(gstNumber: String): UserEntity?
+
     @Query("SELECT * FROM users WHERE LOWER(fullName) = LOWER(:name) LIMIT 1")
     suspend fun getUserByUsername(name: String): UserEntity?
 

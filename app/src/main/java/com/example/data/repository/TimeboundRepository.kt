@@ -252,33 +252,64 @@ class TimeboundRepository(
             return Result.failure(IllegalArgumentException("Enter your full name."))
         }
         val cleanMobile = mobileNumber.trim()
-        if (!SecurityUtils.isValidMobile(cleanMobile)) {
-            return Result.failure(IllegalArgumentException("Enter a valid 10-digit Indian mobile number."))
+        SecurityUtils.validateAuthenticMobile(cleanMobile)?.let {
+            return Result.failure(IllegalArgumentException(it))
         }
-        val normalizedEmail = email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-        if (normalizedEmail != null && !SecurityUtils.isValidEmail(normalizedEmail)) {
-            return Result.failure(IllegalArgumentException("Enter a valid email address."))
+        val normalizedEmail = email?.trim()?.lowercase().orEmpty()
+        SecurityUtils.validateAuthenticEmail(normalizedEmail, "Email / User ID")?.let {
+            return Result.failure(IllegalArgumentException(it))
         }
+        val cleanCompanyName = companyName.trim()
         val normalizedGst = SecurityUtils.normalizeGst(gstNumber)
-        if (normalizedGst.isNotEmpty() && !SecurityUtils.isValidGstNumber(normalizedGst)) {
-            return Result.failure(IllegalArgumentException("Enter a valid 15-character GST number (e.g., 07ABCDE1234F1Z5)."))
+        val normalizedOfficialEmail = officialEmail?.trim()?.lowercase().orEmpty()
+        val normalizedAccountsEmail = accountsEmail?.trim()?.lowercase().orEmpty()
+
+        if (role == UserRole.CUSTOMER) {
+            SecurityUtils.validateCompanyName(cleanCompanyName)?.let {
+                return Result.failure(IllegalArgumentException(it))
+            }
+            SecurityUtils.validateGstError(normalizedGst)?.let {
+                return Result.failure(IllegalArgumentException(it))
+            }
+            SecurityUtils.validateAuthenticEmail(normalizedOfficialEmail, "Official Mail ID")?.let {
+                return Result.failure(IllegalArgumentException(it))
+            }
+            SecurityUtils.validateAuthenticEmail(normalizedAccountsEmail, "Accounts Mail ID")?.let {
+                return Result.failure(IllegalArgumentException(it))
+            }
+        } else {
+            if (cleanCompanyName.isNotEmpty()) {
+                SecurityUtils.validateCompanyName(cleanCompanyName)?.let {
+                    return Result.failure(IllegalArgumentException(it))
+                }
+            }
+            if (normalizedGst.isNotEmpty()) {
+                SecurityUtils.validateGstError(normalizedGst)?.let {
+                    return Result.failure(IllegalArgumentException(it))
+                }
+            }
+            if (normalizedOfficialEmail.isNotEmpty()) {
+                SecurityUtils.validateAuthenticEmail(normalizedOfficialEmail, "Official Mail ID")?.let {
+                    return Result.failure(IllegalArgumentException(it))
+                }
+            }
+            if (normalizedAccountsEmail.isNotEmpty()) {
+                SecurityUtils.validateAuthenticEmail(normalizedAccountsEmail, "Accounts Mail ID")?.let {
+                    return Result.failure(IllegalArgumentException(it))
+                }
+            }
         }
-        val normalizedOfficialEmail = officialEmail?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: ""
-        if (normalizedOfficialEmail.isNotEmpty() && !SecurityUtils.isValidEmail(normalizedOfficialEmail)) {
-            return Result.failure(IllegalArgumentException("Enter a valid Official Mail ID."))
-        }
-        val normalizedAccountsEmail = accountsEmail?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: ""
-        if (normalizedAccountsEmail.isNotEmpty() && !SecurityUtils.isValidEmail(normalizedAccountsEmail)) {
-            return Result.failure(IllegalArgumentException("Enter a valid Accounts Mail ID."))
-        }
-        if (password.length < 6) {
-            return Result.failure(IllegalArgumentException("Password must be at least 6 characters."))
+        SecurityUtils.validatePasswordError(password)?.let {
+            return Result.failure(IllegalArgumentException(it))
         }
         if (dao.getUserByMobile(cleanMobile) != null) {
             return Result.failure(IllegalStateException("An account with this mobile number already exists."))
         }
-        if (normalizedEmail != null && dao.getUserByEmail(normalizedEmail) != null) {
+        if (dao.getUserByEmail(normalizedEmail) != null) {
             return Result.failure(IllegalStateException("An account with this email already exists."))
+        }
+        if (normalizedGst.isNotEmpty() && dao.getUserByGstNumber(normalizedGst) != null) {
+            return Result.failure(IllegalStateException("An account with this GST Registration No. already exists."))
         }
 
         val salt = SecurityUtils.generateSalt()
@@ -404,20 +435,42 @@ class TimeboundRepository(
         val user = dao.getUserById(userId)
             ?: return Result.failure(IllegalStateException("User not found."))
         val normalizedEmail = email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-        if (normalizedEmail != null && !SecurityUtils.isValidEmail(normalizedEmail)) {
-            return Result.failure(IllegalArgumentException("Enter a valid email address."))
+        if (normalizedEmail != null) {
+            SecurityUtils.validateAuthenticEmail(normalizedEmail, "Login Email")?.let {
+                return Result.failure(IllegalArgumentException(it))
+            }
+            val existingByEmail = dao.getUserByEmail(normalizedEmail)
+            if (existingByEmail != null && existingByEmail.id != userId) {
+                return Result.failure(IllegalStateException("Another account already uses this email."))
+            }
+        }
+        val cleanCompany = companyName.trim()
+        if (user.role == UserRole.CUSTOMER || cleanCompany.isNotEmpty()) {
+            SecurityUtils.validateCompanyName(cleanCompany)?.let {
+                return Result.failure(IllegalArgumentException(it))
+            }
         }
         val normalizedGst = gstNumber?.let { SecurityUtils.normalizeGst(it) } ?: user.gstNumber
-        if (normalizedGst.isNotEmpty() && !SecurityUtils.isValidGstNumber(normalizedGst)) {
-            return Result.failure(IllegalArgumentException("Enter a valid 15-character GST number."))
+        if (user.role == UserRole.CUSTOMER || normalizedGst.isNotEmpty()) {
+            SecurityUtils.validateGstError(normalizedGst)?.let {
+                return Result.failure(IllegalArgumentException(it))
+            }
+            val existingByGst = dao.getUserByGstNumber(normalizedGst)
+            if (existingByGst != null && existingByGst.id != userId) {
+                return Result.failure(IllegalStateException("Another account already uses this GST Registration No."))
+            }
         }
         val normalizedOfficial = officialEmail?.trim()?.lowercase() ?: user.officialEmail
-        if (normalizedOfficial.isNotEmpty() && !SecurityUtils.isValidEmail(normalizedOfficial)) {
-            return Result.failure(IllegalArgumentException("Enter a valid Official Mail ID."))
+        if (user.role == UserRole.CUSTOMER || normalizedOfficial.isNotEmpty()) {
+            SecurityUtils.validateAuthenticEmail(normalizedOfficial, "Official Mail ID")?.let {
+                return Result.failure(IllegalArgumentException(it))
+            }
         }
         val normalizedAccounts = accountsEmail?.trim()?.lowercase() ?: user.accountsEmail
-        if (normalizedAccounts.isNotEmpty() && !SecurityUtils.isValidEmail(normalizedAccounts)) {
-            return Result.failure(IllegalArgumentException("Enter a valid Accounts Mail ID."))
+        if (user.role == UserRole.CUSTOMER || normalizedAccounts.isNotEmpty()) {
+            SecurityUtils.validateAuthenticEmail(normalizedAccounts, "Accounts Mail ID")?.let {
+                return Result.failure(IllegalArgumentException(it))
+            }
         }
         dao.updateUser(
             user.copy(
@@ -943,6 +996,11 @@ class TimeboundRepository(
                 additionalRemarks = additionalRemarks,
                 enforceSchedule = true
             ).onFailure { return Result.failure(it) }
+            val extraStopsCount = cleanLoadingStops.size + cleanUnloadingStops.size
+            val indicativeUnitRaw = dbVehicle.minimumFare + (distanceKm * dbVehicle.perKmRate) + dbVehicle.additionalCharges + (extraStopsCount * 1500.0)
+            val indicativeUnitFare = ((indicativeUnitRaw / 100.0).roundToInt() * 100).toDouble()
+            val (unitMin, unitMax) = calculateFareRange(indicativeUnitFare)
+            val truckCount = numberOfVehicles.coerceAtLeast(1)
             dao.insertTrip(
                 TripEntity(
                     bookingRef = ref,
@@ -956,9 +1014,9 @@ class TimeboundRepository(
                     goodsName = dbGoods.name,
                     loadType = loadType,
                     distanceKm = distanceKm,
-                    estimatedFare = 0.0,
-                    estimatedFareMin = 0.0,
-                    estimatedFareMax = 0.0,
+                    estimatedFare = 0.0, // Strictly unfinalised until Supply Team approves & shares
+                    estimatedFareMin = unitMin * truckCount,
+                    estimatedFareMax = unitMax * truckCount,
                     extraLoadingStops = encodeStopList(cleanLoadingStops),
                     extraUnloadingStops = encodeStopList(cleanUnloadingStops),
                     status = "Rate Pending"

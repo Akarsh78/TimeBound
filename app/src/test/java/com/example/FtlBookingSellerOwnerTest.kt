@@ -188,7 +188,7 @@ class FtlBookingSellerOwnerTest {
             loadingInstructions = "Forklift at Gate 2",
             unloadingInstructions = "Unloading bay open 8AM-8PM",
             specialRequirements = "GPS lock",
-            gstNumber = "07ABCDE1234F1Z5",
+            gstNumber = "07AABCT1234F1ZS",
             supportingDocName = "invoice_001.pdf",
             additionalRemarks = "Urgent shipment"
         ).getOrThrow()
@@ -196,7 +196,7 @@ class FtlBookingSellerOwnerTest {
         assertEquals(FtlLeadStatus.NEW_LEAD, created.leadStatus)
         assertEquals(SellerResponseStatus.UNASSIGNED, created.sellerResponseStatus)
         assertEquals(3, created.numberOfVehicles)
-        assertEquals("07ABCDE1234F1Z5", created.gstNumber)
+        assertEquals("07AABCT1234F1ZS", created.gstNumber)
         assertEquals("invoice_001.pdf", created.supportingDocName)
         assertTrue(created.pickupDateTimeIso.startsWith(pickup))
         assertTrue(created.deliveryDateTimeIso.startsWith(delivery))

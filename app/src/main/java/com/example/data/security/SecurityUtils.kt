@@ -22,7 +22,88 @@ object SecurityUtils {
     private val VEHICLE_REG_REGEX = Regex("^[A-Z]{2}[0-9]{1,2}[A-Z]{0,3}[0-9]{4}$")
     private val INDIAN_MOBILE_REGEX = Regex("^[6-9][0-9]{9}$")
     private val GST_NUMBER_REGEX = Regex("^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$")
+    private val GST_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     private val SAFE_PREFIX_REGEX = Regex("[^a-z0-9_]")
+    private val EMAIL_TLD_REGEX = Regex("^[a-zA-Z]{2,24}$")
+
+    private val GST_STATE_CODES: Map<String, String> = mapOf(
+        "01" to "Jammu & Kashmir",
+        "02" to "Himachal Pradesh",
+        "03" to "Punjab",
+        "04" to "Chandigarh",
+        "05" to "Uttarakhand",
+        "06" to "Haryana",
+        "07" to "Delhi",
+        "08" to "Rajasthan",
+        "09" to "Uttar Pradesh",
+        "10" to "Bihar",
+        "11" to "Sikkim",
+        "12" to "Arunachal Pradesh",
+        "13" to "Nagaland",
+        "14" to "Manipur",
+        "15" to "Mizoram",
+        "16" to "Tripura",
+        "17" to "Meghalaya",
+        "18" to "Assam",
+        "19" to "West Bengal",
+        "20" to "Jharkhand",
+        "21" to "Odisha",
+        "22" to "Chhattisgarh",
+        "23" to "Madhya Pradesh",
+        "24" to "Gujarat",
+        "25" to "Daman & Diu",
+        "26" to "Dadra & Nagar Haveli and Daman & Diu",
+        "27" to "Maharashtra",
+        "28" to "Andhra Pradesh (old)",
+        "29" to "Karnataka",
+        "30" to "Goa",
+        "31" to "Lakshadweep",
+        "32" to "Kerala",
+        "33" to "Tamil Nadu",
+        "34" to "Puducherry",
+        "35" to "Andaman & Nicobar Islands",
+        "36" to "Telangana",
+        "37" to "Andhra Pradesh",
+        "38" to "Ladakh",
+        "97" to "Other Territory",
+        "99" to "Centre Jurisdiction"
+    )
+
+    private val PAN_ENTITY_TYPES: Map<Char, String> = mapOf(
+        'A' to "AOP",
+        'B' to "BOI",
+        'C' to "Company",
+        'F' to "Firm / LLP",
+        'G' to "Government",
+        'H' to "HUF",
+        'J' to "Artificial Juridical Person",
+        'L' to "Local Authority",
+        'P' to "Individual / Proprietor",
+        'T' to "Trust"
+    )
+
+    private val BLOCKED_EMAIL_DOMAINS = setOf(
+        "mailinator.com", "yopmail.com", "tempmail.com", "temp-mail.org",
+        "guerrillamail.com", "guerrillamailblock.com", "sharklasers.com",
+        "trashmail.com", "10minutemail.com", "throwaway.email", "fakeinbox.com",
+        "getnada.com", "dispostable.com", "maildrop.cc", "mohmal.com",
+        "emailondeck.com", "example.com", "example.org", "example.net",
+        "test.com", "fake.com", "dummy.com", "abc.com", "xyz.com"
+    )
+
+    private val BLOCKED_COMPANY_NAMES = setOf(
+        "test", "demo", "sample", "abc", "xyz", "asdf", "qwerty",
+        "company", "my company", "na", "n/a", "none", "nil", "null",
+        "unknown", "fake", "dummy", "business", "vendor", "customer", "firm"
+    )
+
+    private val BLOCKED_MOBILE_PATTERNS = setOf(
+        "6000000000", "7000000000", "8000000000", "9000000000"
+    )
+
+    private val WEAK_PASSWORD_FRAGMENTS = listOf(
+        "password", "123456", "qwerty", "admin123", "timebound", "welcome1", "letmein", "abc123"
+    )
 
     fun generateSalt(): String {
         val salt = ByteArray(16)
@@ -69,14 +150,176 @@ object SecurityUtils {
 
     fun isValidMobile(mobile: String): Boolean = INDIAN_MOBILE_REGEX.matches(mobile.trim())
 
+    fun validateAuthenticMobile(mobile: String): String? {
+        val clean = mobile.trim()
+        if (clean.isEmpty()) return "Mobile number is required."
+        if (!INDIAN_MOBILE_REGEX.matches(clean)) {
+            return "Enter a valid 10-digit Indian mobile number starting with 6–9."
+        }
+        if (clean.toSet().size == 1 || clean in BLOCKED_MOBILE_PATTERNS) {
+            return "Enter a real mobile number (placeholder numbers are not allowed)."
+        }
+        return null
+    }
+
     fun isValidEmail(email: String): Boolean =
         email.isNotBlank() && Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()
+
+    fun validateAuthenticEmail(email: String, label: String = "Email"): String? {
+        val clean = email.trim().lowercase()
+        if (clean.isEmpty()) return "$label is required."
+        if (!Patterns.EMAIL_ADDRESS.matcher(clean).matches() || clean.contains("..")) {
+            return "Enter a valid $label."
+        }
+        val parts = clean.split("@")
+        if (parts.size != 2) return "Enter a valid $label."
+        val (local, domain) = parts
+        if (local.startsWith(".") || local.endsWith(".") || local.length < 2) {
+            return "Enter a valid $label."
+        }
+        val domainLabels = domain.split(".")
+        if (domainLabels.size < 2 || domainLabels.any { it.isBlank() } || !EMAIL_TLD_REGEX.matches(domainLabels.last())) {
+            return "Enter a valid domain for $label."
+        }
+        if (domain in BLOCKED_EMAIL_DOMAINS) {
+            return "Disposable or placeholder email domains are not allowed for $label."
+        }
+        return null
+    }
+
+    fun validateCompanyName(name: String): String? {
+        val clean = name.trim()
+        if (clean.isEmpty()) return "Company name is required."
+        if (clean.length < 3) return "Enter your registered company name (at least 3 characters)."
+        if (clean.length > 120) return "Company name must be under 120 characters."
+        val letters = clean.filter { it.isLetter() }
+        if (letters.length < 2 || !clean.first().isLetterOrDigit()) {
+            return "Enter a genuine company name containing letters."
+        }
+        if (clean.lowercase() in BLOCKED_COMPANY_NAMES || letters.lowercase().toSet().size == 1) {
+            return "Enter your real registered company name (placeholder values are not allowed)."
+        }
+        return null
+    }
 
     fun normalizeGst(gst: String): String =
         gst.replace(Regex("[\\s-]"), "").uppercase()
 
-    fun isValidGstNumber(gst: String): Boolean =
-        GST_NUMBER_REGEX.matches(normalizeGst(gst))
+    private fun computeGstCheckDigit(first14: String): Char {
+        var sum = 0
+        for (i in 0 until 14) {
+            val codePoint = GST_CHARSET.indexOf(first14[i])
+            if (codePoint < 0) return '?'
+            val factor = if (i % 2 == 0) 1 else 2
+            val product = codePoint * factor
+            sum += (product / 36) + (product % 36)
+        }
+        val checkCodePoint = (36 - (sum % 36)) % 36
+        return GST_CHARSET[checkCodePoint]
+    }
+
+    fun verifyGstNumber(gst: String): GstVerificationResult {
+        val normalized = normalizeGst(gst)
+        if (normalized.isEmpty()) {
+            return GstVerificationResult(false, normalized, error = "GST Registration No. is required.")
+        }
+        if (normalized.length != 15 || !GST_NUMBER_REGEX.matches(normalized)) {
+            return GstVerificationResult(
+                false,
+                normalized,
+                error = "Enter a valid 15-character GSTIN format (e.g. 07AABCT1234F1ZS)."
+            )
+        }
+        val stateCode = normalized.substring(0, 2)
+        val stateName = GST_STATE_CODES[stateCode]
+            ?: return GstVerificationResult(
+                false,
+                normalized,
+                stateCode = stateCode,
+                error = "Invalid Indian GST state code ($stateCode)."
+            )
+        val panEntityChar = normalized[5]
+        val entityType = PAN_ENTITY_TYPES[panEntityChar]
+            ?: return GstVerificationResult(
+                false,
+                normalized,
+                stateCode = stateCode,
+                stateName = stateName,
+                error = "Invalid PAN entity type character '$panEntityChar' in GSTIN."
+            )
+        val expectedCheck = computeGstCheckDigit(normalized.substring(0, 14))
+        if (normalized[14] != expectedCheck) {
+            return GstVerificationResult(
+                false,
+                normalized,
+                stateCode = stateCode,
+                stateName = stateName,
+                entityType = entityType,
+                pan = normalized.substring(2, 12),
+                checksumValid = false,
+                error = "Invalid GSTIN checksum — verify the 15th character."
+            )
+        }
+        return GstVerificationResult(
+            isValid = true,
+            normalized = normalized,
+            stateCode = stateCode,
+            stateName = stateName,
+            entityType = entityType,
+            pan = normalized.substring(2, 12),
+            checksumValid = true
+        )
+    }
+
+    fun isValidGstNumber(gst: String): Boolean = verifyGstNumber(gst).isValid
+
+    fun validateGstError(gst: String): String? = verifyGstNumber(gst).error
+
+    fun evaluatePasswordStrength(password: String): PasswordStrengthResult {
+        val hasMinLength = password.length >= 8
+        val hasUpper = password.any { it.isUpperCase() }
+        val hasLower = password.any { it.isLowerCase() }
+        val hasDigit = password.any { it.isDigit() }
+        val hasSpecial = password.any { !it.isLetterOrDigit() && !it.isWhitespace() }
+        val lower = password.lowercase()
+        val isCommonWeak = WEAK_PASSWORD_FRAGMENTS.any { lower.contains(it) } ||
+            (password.isNotEmpty() && password.toSet().size == 1)
+        val score = listOf(hasMinLength, hasUpper, hasLower, hasDigit, hasSpecial).count { it }
+            .let { if (isCommonWeak && it > 2) it - 2 else it }
+            .coerceIn(0, 5)
+        val error = when {
+            password.isEmpty() -> "Password is required."
+            !hasMinLength -> "Password must be at least 8 characters."
+            !hasUpper -> "Include at least one uppercase letter (A–Z)."
+            !hasLower -> "Include at least one lowercase letter (a–z)."
+            !hasDigit -> "Include at least one number (0–9)."
+            !hasSpecial -> "Include at least one symbol (e.g. @, #, !, $)."
+            isCommonWeak -> "Choose a stronger password without common words or sequences."
+            else -> null
+        }
+        val label = when {
+            password.isEmpty() -> ""
+            score <= 2 -> "Weak"
+            score == 3 -> "Fair"
+            score == 4 -> "Good"
+            isCommonWeak -> "Weak"
+            else -> "Strong"
+        }
+        return PasswordStrengthResult(
+            isValid = error == null,
+            score = score,
+            label = label,
+            hasMinLength = hasMinLength,
+            hasUpper = hasUpper,
+            hasLower = hasLower,
+            hasDigit = hasDigit,
+            hasSpecial = hasSpecial,
+            notCommonWeak = !isCommonWeak,
+            error = error
+        )
+    }
+
+    fun validatePasswordError(password: String): String? = evaluatePasswordStrength(password).error
 
     fun isValidVehicleNumber(regNo: String): Boolean {
         val normalized = regNo.replace(Regex("[\\s-]"), "").uppercase()
@@ -180,4 +423,28 @@ data class SavedDocumentFile(
     val fileName: String,
     val mimeType: String,
     val sizeBytes: Long
+)
+
+data class GstVerificationResult(
+    val isValid: Boolean,
+    val normalized: String,
+    val stateCode: String = "",
+    val stateName: String = "",
+    val entityType: String = "",
+    val pan: String = "",
+    val checksumValid: Boolean = false,
+    val error: String? = null
+)
+
+data class PasswordStrengthResult(
+    val isValid: Boolean,
+    val score: Int,
+    val label: String,
+    val hasMinLength: Boolean,
+    val hasUpper: Boolean,
+    val hasLower: Boolean,
+    val hasDigit: Boolean,
+    val hasSpecial: Boolean,
+    val notCommonWeak: Boolean,
+    val error: String? = null
 )

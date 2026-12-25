@@ -64,7 +64,7 @@ class AiAssistantRepository {
             text(
                 """
                 You are the TIME BOUND AI Logistics & Freight Advisor, assisting Indian commercial shippers, fleet owners, and dispatch operators.
-                Focus on practical guidance: truck selection (Tata Ace 7ft, Bolero 8ft, Pickup, 14ft/17ft/19ft/22ft trucks, Half Daala 32ft, Container 32ft, Low Bed 40ft), Indian highway corridors, loading/unloading best practices, e-Way bill/LR/POD compliance, GST invoicing, and driver onboarding KYC.
+                Focus on practical guidance: truck selection (Tata Ace 7ft, Pickup, 14ft/17ft/19ft/22ft trucks, Half Daala 32ft, Container 32ft, Low Bed 40ft), Indian highway corridors, loading/unloading best practices, e-Way bill/LR/POD compliance, GST invoicing, and driver onboarding KYC.
                 Flag prohibited/hazardous goods clearly (flammable fuels, explosives, hazardous chemicals, live animals).
                 Be crisp, structured, and commercial-grade. Use INR (₹) for estimates and clearly note when figures are indicative.
                 """.trimIndent()
@@ -101,7 +101,7 @@ class AiAssistantRepository {
                     description = "Compliance decision outcome"
                 ),
                 "riskScore" to Schema.integer(description = "Calibrated operational and regulatory risk score from 0 (lowest risk) to 100 (highest risk)"),
-                "recommendedVehicle" to Schema.string(description = "Best matching TIME BOUND vehicle type (e.g. Tata Ace • 7ft, Bolero • 8ft, 14 Feet Truck, Container • 32ft, Half Daala • 32ft, Low Bed • 40ft)"),
+                "recommendedVehicle" to Schema.string(description = "Best matching TIME BOUND vehicle type (e.g. Tata Ace • 7ft, 14 Feet Truck, Container • 32ft, Half Daala • 32ft, Low Bed • 40ft)"),
                 "reasoning" to Schema.string(description = "Concise, actionable compliance, packaging, and e-Way bill reasoning for the decision")
             )
         )

@@ -405,14 +405,14 @@ fun FtlCompleteBookingFormSection(
             OutlinedTextField(
                 value = state.loadingInstructions,
                 onValueChange = { onStateChange(state.copy(loadingInstructions = it)) },
-                label = { Text("Loading Instructions (optional)") },
+                label = { Text("Loading Instructions") },
                 maxLines = 2,
                 modifier = Modifier.fillMaxWidth().testTag("ftl_loading_instructions")
             )
             OutlinedTextField(
                 value = state.unloadingInstructions,
                 onValueChange = { onStateChange(state.copy(unloadingInstructions = it)) },
-                label = { Text("Unloading Instructions (optional)") },
+                label = { Text("Unloading Instructions") },
                 maxLines = 2,
                 modifier = Modifier.fillMaxWidth().testTag("ftl_unloading_instructions")
             )
@@ -442,7 +442,7 @@ fun FtlCompleteBookingFormSection(
             OutlinedTextField(
                 value = state.gstNumber,
                 onValueChange = { onStateChange(state.copy(gstNumber = it.uppercase().take(15))) },
-                label = { Text("GST Number (optional, 15 chars)") },
+                label = { Text("GST Number (15 chars)") },
                 isError = showValidationErrors && state.gstNumber.isNotBlank() && !SecurityUtils.isValidGstNumber(SecurityUtils.normalizeGst(state.gstNumber)),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("ftl_gst_input")
@@ -462,7 +462,7 @@ fun FtlCompleteBookingFormSection(
                     Icon(Icons.Rounded.AttachFile, contentDescription = null, tint = TimeboundBlueDeep, modifier = Modifier.size(20.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = state.supportingDocName.ifBlank { "Supporting Document (optional)" },
+                            text = state.supportingDocName.ifBlank { "Supporting Document" },
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontWeight = if (state.supportingDocName.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (state.supportingDocName.isNotBlank()) TimeboundInk else TimeboundTextSecondary
@@ -496,7 +496,7 @@ fun FtlCompleteBookingFormSection(
             OutlinedTextField(
                 value = state.additionalRemarks,
                 onValueChange = { onStateChange(state.copy(additionalRemarks = it)) },
-                label = { Text("Additional Remarks (optional)") },
+                label = { Text("Additional Remarks") },
                 maxLines = 2,
                 modifier = Modifier.fillMaxWidth().testTag("ftl_additional_remarks")
             )

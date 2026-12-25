@@ -762,7 +762,7 @@ private fun AiDocsTab(vm: AiHubViewModel) {
                 OutlinedTextField(
                     value = question,
                     onValueChange = { question = it },
-                    label = { Text("Optional question about this file") },
+                    label = { Text("Question about this file") },
                     placeholder = { Text("e.g., Extract GSTIN, total amount & consignee") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),

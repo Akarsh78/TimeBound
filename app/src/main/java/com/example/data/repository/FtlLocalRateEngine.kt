@@ -129,8 +129,8 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
             throw IllegalArgumentException("Number of vehicles must be between 1 and 100.")
         }
         val cleanGst = SecurityUtils.normalizeGst(gstNumber)
-        if (cleanGst.isNotEmpty() && !SecurityUtils.isValidGstNumber(cleanGst)) {
-            throw IllegalArgumentException("Enter a valid 15-character GSTIN (e.g. 07ABCDE1234F1Z5).")
+        if (cleanGst.isNotEmpty()) {
+            SecurityUtils.validateGstError(cleanGst)?.let { throw IllegalArgumentException(it) }
         }
         val validatedSchedule = if (enforceSchedule) {
             if (pickupContactName.isBlank()) {

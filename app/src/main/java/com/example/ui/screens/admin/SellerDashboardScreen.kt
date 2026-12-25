@@ -340,7 +340,7 @@ fun SellerDashboardScreen(
                     OutlinedTextField(
                         value = note,
                         onValueChange = { note = it },
-                        label = { Text("Coordination Note (optional)") },
+                        label = { Text("Coordination Note") },
                         placeholder = { Text("e.g. Vendor needs closed container + tarpaulin") },
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth().testTag("seller_supply_note_input")

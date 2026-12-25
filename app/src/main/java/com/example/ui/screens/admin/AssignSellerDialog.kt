@@ -175,7 +175,7 @@ fun AssignSellerDialog(
                         errorMsg = null
                     },
                     label = {
-                        Text(if (isReassign) "Reassignment Reason (mandatory) *" else "Assignment Note (optional)")
+                        Text(if (isReassign) "Reassignment Reason (mandatory) *" else "Assignment Note")
                     },
                     placeholder = {
                         Text(if (isReassign) "e.g. Prior seller rejected due to lane capacity" else "e.g. North India lane specialist")

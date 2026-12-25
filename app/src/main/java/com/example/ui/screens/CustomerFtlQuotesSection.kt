@@ -440,7 +440,7 @@ fun CustomerFtlQuotesSection(
                     OutlinedTextField(
                         value = responseNote,
                         onValueChange = { responseNote = it },
-                        label = { Text(if (requiresNote) "Reason / counter-rate notes *" else "Optional note for dispatch") },
+                        label = { Text(if (requiresNote) "Reason / counter-rate notes *" else "Note for dispatch") },
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth().testTag("vendor_response_note_input")
                     )

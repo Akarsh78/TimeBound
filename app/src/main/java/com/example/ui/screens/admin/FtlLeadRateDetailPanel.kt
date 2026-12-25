@@ -527,7 +527,7 @@ fun FtlLeadRateDetailPanel(
                 OutlinedTextField(
                     value = additionalChargesInput,
                     onValueChange = { additionalChargesInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text("Additional Charges (INR, optional)") },
+                    label = { Text("Additional Charges (INR)") },
                     placeholder = { Text("0") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("ftl_rate_extras_input")
@@ -693,7 +693,7 @@ fun FtlLeadRateDetailPanel(
                                         approve = true,
                                         actorName = actorName,
                                         actorRole = actorRole,
-                                        remarks = if (settings.approvalRequired) "Approved for vendor sharing." else "Finalised by Supply Team (approval optional)."
+                                        remarks = if (settings.approvalRequired) "Approved for vendor sharing." else "Finalised by Supply Team (direct approval enabled)."
                                     ).onSuccess {
                                         viewModel.showMessage("Rev ${currentEntry.revisionNumber} approved & finalised.")
                                     }.onFailure { actionError = it.message }

@@ -74,9 +74,13 @@ import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.BuildConfig
 import com.example.data.model.UserRole
+import com.example.data.security.SecurityUtils
 import com.example.firebase.GoogleSignInButton
 import com.example.firebase.attemptAutoSignIn
 import com.example.ui.MainViewModel
+import com.example.ui.components.FieldAuthenticityStatus
+import com.example.ui.components.GstVerificationBadge
+import com.example.ui.components.PasswordStrengthMeter
 import com.example.ui.components.TimeboundLogo
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.TimeboundAmberBg
@@ -524,29 +528,61 @@ fun LoginSignupScreen(
                                 shape = RoundedCornerShape(14.dp)
                             )
                             if (role == UserRole.CUSTOMER) {
+                                val companyErr = if (companyName.isNotEmpty()) SecurityUtils.validateCompanyName(companyName) else null
+                                val gstCheck = SecurityUtils.verifyGstNumber(gstNumber)
+                                val officialErr = if (officialEmail.isNotEmpty()) SecurityUtils.validateAuthenticEmail(officialEmail, "Official Mail ID") else null
+                                val accountsErr = if (accountsEmail.isNotEmpty()) SecurityUtils.validateAuthenticEmail(accountsEmail, "Accounts Mail ID") else null
+
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = TimeboundSkyPill,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.Info, contentDescription = null, tint = TimeboundBlueDeep, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            "Enter genuine business details. Format & GSTIN checksum are verified automatically; final GSTN & email verification is completed on onboarding.",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = TimeboundBlueDeep)
+                                        )
+                                    }
+                                }
                                 OutlinedTextField(
                                     value = companyName,
-                                    onValueChange = { companyName = it },
-                                    label = { Text("Company / Business Name (optional)") },
+                                    onValueChange = { companyName = it; errorMsg = null },
+                                    label = { Text("Company / Business Name") },
+                                    isError = companyErr != null,
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(14.dp)
                                 )
+                                if (companyName.isNotEmpty()) {
+                                    FieldAuthenticityStatus(
+                                        error = companyErr,
+                                        successText = if (companyErr == null) "Valid business name" else null
+                                    )
+                                }
                                 OutlinedTextField(
                                     value = gstNumber,
                                     onValueChange = { gstNumber = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(15); errorMsg = null },
                                     label = { Text("GST Registration No. (15 chars)") },
-                                    placeholder = { Text("e.g. 07ABCDE1234F1Z5") },
+                                    placeholder = { Text("e.g. 07AABCT1234F1ZS") },
+                                    isError = gstNumber.length == 15 && !gstCheck.isValid,
                                     singleLine = true,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("signup_gst_input"),
                                     shape = RoundedCornerShape(14.dp)
                                 )
+                                GstVerificationBadge(gstCheck)
                                 OutlinedTextField(
                                     value = officialEmail,
                                     onValueChange = { officialEmail = it; errorMsg = null },
                                     label = { Text("Official Mail ID") },
+                                    isError = officialErr != null,
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                                     modifier = Modifier
@@ -554,10 +590,17 @@ fun LoginSignupScreen(
                                         .testTag("signup_official_email_input"),
                                     shape = RoundedCornerShape(14.dp)
                                 )
+                                if (officialEmail.isNotEmpty()) {
+                                    FieldAuthenticityStatus(
+                                        error = officialErr,
+                                        successText = if (officialErr == null) "Valid Official Mail ID format" else null
+                                    )
+                                }
                                 OutlinedTextField(
                                     value = accountsEmail,
                                     onValueChange = { accountsEmail = it; errorMsg = null },
                                     label = { Text("Accounts Mail ID") },
+                                    isError = accountsErr != null,
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                                     modifier = Modifier
@@ -565,11 +608,20 @@ fun LoginSignupScreen(
                                         .testTag("signup_accounts_email_input"),
                                     shape = RoundedCornerShape(14.dp)
                                 )
+                                if (accountsEmail.isNotEmpty()) {
+                                    FieldAuthenticityStatus(
+                                        error = accountsErr,
+                                        successText = if (accountsErr == null) "Valid Accounts Mail ID format" else null
+                                    )
+                                }
                             }
+                            val mobileErr = if (mobileOrEmail.isNotEmpty()) SecurityUtils.validateAuthenticMobile(mobileOrEmail) else null
+                            val emailErr = if (email.isNotEmpty()) SecurityUtils.validateAuthenticEmail(email, "Email / User ID") else null
                             OutlinedTextField(
                                 value = mobileOrEmail,
                                 onValueChange = { mobileOrEmail = it.filter(Char::isDigit).take(10); errorMsg = null },
                                 label = { Text("10-Digit Mobile Number") },
+                                isError = mobileOrEmail.length == 10 && mobileErr != null,
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                 modifier = Modifier
@@ -577,15 +629,28 @@ fun LoginSignupScreen(
                                     .testTag("signup_mobile_input"),
                                 shape = RoundedCornerShape(14.dp)
                             )
+                            if (mobileOrEmail.length == 10) {
+                                FieldAuthenticityStatus(
+                                    error = mobileErr,
+                                    successText = if (mobileErr == null) "Valid Indian mobile number" else null
+                                )
+                            }
                             OutlinedTextField(
                                 value = email,
                                 onValueChange = { email = it; errorMsg = null },
-                                label = { Text("Email Address (for verification)") },
+                                label = { Text("Email / User ID") },
+                                isError = emailErr != null,
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(14.dp)
                             )
+                            if (email.isNotEmpty()) {
+                                FieldAuthenticityStatus(
+                                    error = emailErr,
+                                    successText = if (emailErr == null) "Valid email format" else null
+                                )
+                            }
                         } else {
                             OutlinedTextField(
                                 value = mobileOrEmail,
@@ -601,10 +666,12 @@ fun LoginSignupScreen(
                     }
                 }
 
+                val signupPwStrength = if (isSignup) SecurityUtils.evaluatePasswordStrength(password) else null
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it; errorMsg = null },
-                    label = { Text("Password") },
+                    label = { Text(if (isSignup) "Create Password (8+ chars)" else "Password") },
+                    isError = isSignup && password.isNotEmpty() && signupPwStrength?.isValid == false,
                     singleLine = true,
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
@@ -620,6 +687,9 @@ fun LoginSignupScreen(
                         .testTag("auth_password_input"),
                     shape = RoundedCornerShape(14.dp)
                 )
+                if (signupPwStrength != null && password.isNotEmpty()) {
+                    PasswordStrengthMeter(signupPwStrength)
+                }
 
                 if (errorMsg != null) {
                     Text(
@@ -1359,6 +1429,32 @@ fun FirstAuthScreen(
                                             }
                                         }
 
+                                        val firstMobileErr = if (signupMobile.isNotEmpty()) SecurityUtils.validateAuthenticMobile(signupMobile) else null
+                                        val firstEmailErr = if (signupEmail.isNotEmpty()) SecurityUtils.validateAuthenticEmail(signupEmail, "Email / User ID") else null
+                                        val firstCompanyErr = if (companyName.isNotEmpty()) SecurityUtils.validateCompanyName(companyName) else null
+                                        val firstGstCheck = SecurityUtils.verifyGstNumber(gstNumber)
+                                        val firstOfficialErr = if (officialEmail.isNotEmpty()) SecurityUtils.validateAuthenticEmail(officialEmail, "Official Mail ID") else null
+                                        val firstAccountsErr = if (accountsEmail.isNotEmpty()) SecurityUtils.validateAuthenticEmail(accountsEmail, "Accounts Mail ID") else null
+                                        val firstPwStrength = SecurityUtils.evaluatePasswordStrength(signupPassword)
+
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = TimeboundSkyPill,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(Icons.Rounded.Info, contentDescription = null, tint = TimeboundBlueDeep, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    "All fields require genuine details. GSTIN checksum & format are verified immediately; final GSTN & contact verification happens during onboarding.",
+                                                    style = MaterialTheme.typography.labelSmall.copy(color = TimeboundBlueDeep)
+                                                )
+                                            }
+                                        }
+
                                         OutlinedTextField(
                                             value = fullName,
                                             onValueChange = { fullName = it; errorMsg = null },
@@ -1372,61 +1468,99 @@ fun FirstAuthScreen(
                                             onValueChange = { signupMobile = it.filter(Char::isDigit).take(10); errorMsg = null },
                                             label = { Text("10-Digit Mobile Number") },
                                             prefix = { Text("+91 ", fontWeight = FontWeight.SemiBold) },
+                                            isError = signupMobile.length == 10 && firstMobileErr != null,
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                             singleLine = true,
                                             shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier.fillMaxWidth().testTag("first_signup_mobile")
                                         )
+                                        if (signupMobile.length == 10) {
+                                            FieldAuthenticityStatus(
+                                                error = firstMobileErr,
+                                                successText = if (firstMobileErr == null) "Valid Indian mobile number" else null
+                                            )
+                                        }
                                         OutlinedTextField(
                                             value = signupEmail,
                                             onValueChange = { signupEmail = it; errorMsg = null },
-                                            label = { Text("Email / User ID (optional)") },
+                                            label = { Text("Email / User ID") },
+                                            isError = firstEmailErr != null,
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                                             singleLine = true,
                                             shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier.fillMaxWidth()
                                         )
+                                        if (signupEmail.isNotEmpty()) {
+                                            FieldAuthenticityStatus(
+                                                error = firstEmailErr,
+                                                successText = if (firstEmailErr == null) "Valid email format" else null
+                                            )
+                                        }
                                         if (selectedRole == UserRole.CUSTOMER) {
                                             OutlinedTextField(
                                                 value = companyName,
-                                                onValueChange = { companyName = it },
-                                                label = { Text("Company Name (optional)") },
+                                                onValueChange = { companyName = it; errorMsg = null },
+                                                label = { Text("Company Name") },
+                                                isError = firstCompanyErr != null,
                                                 singleLine = true,
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier.fillMaxWidth()
                                             )
+                                            if (companyName.isNotEmpty()) {
+                                                FieldAuthenticityStatus(
+                                                    error = firstCompanyErr,
+                                                    successText = if (firstCompanyErr == null) "Valid company name" else null
+                                                )
+                                            }
                                             OutlinedTextField(
                                                 value = gstNumber,
                                                 onValueChange = { gstNumber = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(15); errorMsg = null },
                                                 label = { Text("GST Registration No. (15 chars)") },
-                                                placeholder = { Text("e.g. 07ABCDE1234F1Z5") },
+                                                placeholder = { Text("e.g. 07AABCT1234F1ZS") },
+                                                isError = gstNumber.length == 15 && !firstGstCheck.isValid,
                                                 singleLine = true,
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier.fillMaxWidth().testTag("first_signup_gst")
                                             )
+                                            GstVerificationBadge(firstGstCheck)
                                             OutlinedTextField(
                                                 value = officialEmail,
                                                 onValueChange = { officialEmail = it; errorMsg = null },
                                                 label = { Text("Official Mail ID") },
+                                                isError = firstOfficialErr != null,
                                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                                                 singleLine = true,
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier.fillMaxWidth().testTag("first_signup_official_email")
                                             )
+                                            if (officialEmail.isNotEmpty()) {
+                                                FieldAuthenticityStatus(
+                                                    error = firstOfficialErr,
+                                                    successText = if (firstOfficialErr == null) "Valid Official Mail ID format" else null
+                                                )
+                                            }
                                             OutlinedTextField(
                                                 value = accountsEmail,
                                                 onValueChange = { accountsEmail = it; errorMsg = null },
                                                 label = { Text("Accounts Mail ID") },
+                                                isError = firstAccountsErr != null,
                                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                                                 singleLine = true,
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier.fillMaxWidth().testTag("first_signup_accounts_email")
                                             )
+                                            if (accountsEmail.isNotEmpty()) {
+                                                FieldAuthenticityStatus(
+                                                    error = firstAccountsErr,
+                                                    successText = if (firstAccountsErr == null) "Valid Accounts Mail ID format" else null
+                                                )
+                                            }
                                         }
                                         OutlinedTextField(
                                             value = signupPassword,
                                             onValueChange = { signupPassword = it; errorMsg = null },
-                                            label = { Text("Create Password (6+ chars)") },
+                                            label = { Text("Create Password (8+ chars)") },
+                                            isError = signupPassword.isNotEmpty() && !firstPwStrength.isValid,
                                             singleLine = true,
                                             visualTransformation = if (showSignupPassword) VisualTransformation.None else PasswordVisualTransformation(),
                                             trailingIcon = {
@@ -1440,6 +1574,9 @@ fun FirstAuthScreen(
                                             shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier.fillMaxWidth().testTag("first_signup_password")
                                         )
+                                        if (signupPassword.isNotEmpty()) {
+                                            PasswordStrengthMeter(firstPwStrength)
+                                        }
 
                                         if (errorMsg != null) {
                                             Text(errorMsg!!, style = MaterialTheme.typography.bodySmall.copy(color = TimeboundRed))
