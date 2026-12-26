@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
@@ -98,6 +99,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SellerDashboardScreen(
     viewModel: MainViewModel,
+    onOpenLiveTrips: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
@@ -153,8 +155,13 @@ fun SellerDashboardScreen(
                             )
                         }
                     }
-                    IconButton(onClick = onLogout, modifier = Modifier.testTag("seller_logout_btn")) {
-                        Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "Sign out", tint = Color.White)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onOpenLiveTrips, modifier = Modifier.testTag("seller_open_live_trips_btn")) {
+                            Icon(Icons.Rounded.LocalShipping, contentDescription = "Live Trips", tint = Color.White)
+                        }
+                        IconButton(onClick = onLogout, modifier = Modifier.testTag("seller_logout_btn")) {
+                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "Sign out", tint = Color.White)
+                        }
                     }
                 }
             }

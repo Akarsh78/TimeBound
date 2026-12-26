@@ -113,6 +113,7 @@ private data class AdminNavSection(
 fun AdminPanelScreen(
     viewModel: MainViewModel,
     onLogout: () -> Unit,
+    onOpenLiveTrips: () -> Unit = {},
     ftlRateRepository: FtlRateRepository? = null
 ) {
     val scope = rememberCoroutineScope()
@@ -230,7 +231,8 @@ fun AdminPanelScreen(
                     viewModel = viewModel,
                     actorName = adminName,
                     actorRole = actorRole,
-                    isWide = isWide
+                    isWide = isWide,
+                    ftlRateRepository = ftlRateRepository
                 )
                 1 -> AdminOverviewTab(
                     cities = cities,
@@ -388,6 +390,24 @@ fun AdminPanelScreen(
                     }
 
                     Spacer(Modifier.weight(1f))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = TimeboundBlue.copy(alpha = 0.22f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .clickable(onClick = onOpenLiveTrips)
+                            .testTag("admin_open_live_trips_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.LocalShipping, contentDescription = "Live Trips", tint = Color.White, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text("Live Trips", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        }
+                    }
                     HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
                     Spacer(Modifier.height(12.dp))
                     Text(
@@ -523,8 +543,13 @@ fun AdminPanelScreen(
                                         )
                                     }
                                 }
-                                IconButton(onClick = onLogout, modifier = Modifier.testTag("admin_logout_btn")) {
-                                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "Sign out", tint = TimeboundInk)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = onOpenLiveTrips, modifier = Modifier.testTag("admin_compact_live_trips_btn")) {
+                                        Icon(Icons.Rounded.LocalShipping, contentDescription = "Live Trips", tint = TimeboundInk)
+                                    }
+                                    IconButton(onClick = onLogout, modifier = Modifier.testTag("admin_logout_btn")) {
+                                        Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "Sign out", tint = TimeboundInk)
+                                    }
                                 }
                             }
 

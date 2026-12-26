@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.BusinessCenter
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.HowToReg
+import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Policy
 import androidx.compose.material.icons.outlined.SupportAgent
@@ -121,6 +122,7 @@ fun CustomerProfileScreen(
     onBack: () -> Unit,
     onOpenWallet: () -> Unit,
     onOpenHelp: () -> Unit,
+    onOpenLiveTrips: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -357,6 +359,13 @@ fun CustomerProfileScreen(
         Spacer(modifier = Modifier.height(14.dp))
 
         // Stacked Profile Menu Cards matching image_bcd57175.png
+        ProfileMenuCard(
+            icon = Icons.Outlined.LocalShipping,
+            title = "Live Trips",
+            subtitle = "Real-time cloud dispatch & driver status",
+            badgeText = "Live",
+            onClick = onOpenLiveTrips
+        )
         ProfileMenuCard(
             icon = Icons.Outlined.SupportAgent,
             title = "Manage Profiles",

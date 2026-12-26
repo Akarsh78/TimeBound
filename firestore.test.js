@@ -143,7 +143,7 @@ test("Trips subcollection enforces schema, owner isolation, status transitions, 
       destCity: "Lucknow",
       vehicleTypeName: "Container 32ft",
       goodsName: "Electronics",
-      loadType: "Full Truck",
+      loadType: "Part Load",
       distanceKm: 520,
       estimatedFare: 37600,
       status: "Confirmed",
@@ -642,6 +642,7 @@ test("Internal rates & history are strictly invisible to vendors; fail-safe appr
     supplyDb.collection("ftl_leads").doc(leadId).update({
       leadStatus: "RATE_SHARED",
       rateStatus: "RATE_SHARED",
+      sharedRateId: rateId,
       sharedRevisionNumber: 1,
       sharedFreightRate: 42000,
       sharedAdditionalCharges: 2500,
@@ -934,3 +935,52 @@ test("Seller RBAC, Owner assignment/reassignment, and append-only assignment_his
 });
 
 
+
+test("Security regressions: probe new lead id, no unapproved price, no skipped steps, no self-promotion", async () => {
+  await seedRoles({ adminUid: "admin_reg_uid" });
+  const vendorDb = testEnv.authenticatedContext(VENDOR_UID).firestore();
+  const supplyDb = testEnv.authenticatedContext(SUPPLY_UID).firestore();
+  const past = new Date(Date.now() - 1000);
+  const id = "lead_regress_001";
+  await assertSucceeds(vendorDb.collection("ftl_leads").doc(id).get());
+  await assertSucceeds(vendorDb.collection("ftl_leads").doc(id).set(newLeadPayload(id)));
+  await assertFails(supplyDb.collection("ftl_leads").doc(id).update({
+    rateStatus: "PENDING_APPROVAL", leadStatus: "ORDER_CONFIRMED", sharedTotalAmount: 1, updatedAt: past,
+  }));
+  await assertFails(supplyDb.collection("ftl_leads").doc(id).update({ leadStatus: "ORDER_COMPLETED", updatedAt: past }));
+  await assertFails(supplyDb.collection("roles").doc(SUPPLY_UID).update({ role: "OWNER", updatedAt: past }));
+});
+
+test("Dispatch: only staff price and assign, only the assigned driver moves the trip", async () => {
+  await seedRoles();
+  const c = testEnv.authenticatedContext(VENDOR_UID).firestore();
+  const s = testEnv.authenticatedContext(SUPPLY_UID).firestore();
+  const o = ownerCtx().firestore();
+  const d = testEnv.authenticatedContext("driver_1").firestore();
+  const x = testEnv.authenticatedContext("driver_2").firestore();
+  const now = () => new Date(Date.now() - 1000);
+  const id = VENDOR_UID + "_TB-1";
+  const ref = (db) => db.collection("dispatch_requests").doc(id);
+  const driver = { name: "Ravi", phone: "9000000000", vehicleNumber: "UP16AB1234" };
+
+  await assertSucceeds(ref(c).set({ customerUid: VENDOR_UID, bookingRef: "TB-1", origin: "Noida", destination: "Agra",
+    vehicleType: "32ft", pickupDate: "", contactPhone: "9000000001", status: "REQUESTED", price: 0, driverUid: "",
+    driverName: "", driverPhone: "", vehicleNumber: "", createdAt: now(), updatedAt: now() }));
+  await assertFails(ref(c).update({ status: "QUOTED", price: 1, updatedAt: now() }));
+  await assertFails(ref(s).update({ status: "QUOTED", price: 5000, updatedAt: now() }));
+  await assertSucceeds(ref(o).update({ status: "QUOTED", price: 5000, updatedAt: now() }));
+  await assertSucceeds(ref(c).update({ status: "CONFIRMED", updatedAt: now() }));
+
+  await assertSucceeds(d.collection("drivers").doc("driver_1").set({ ...driver, approved: false }));
+  await assertFails(d.collection("drivers").doc("driver_1").update({ approved: true }));
+  const assign = { status: "ASSIGNED", driverUid: "driver_1", driverName: driver.name, driverPhone: driver.phone,
+    vehicleNumber: driver.vehicleNumber, updatedAt: now() };
+  await assertFails(ref(o).update(assign));
+  await assertSucceeds(o.collection("drivers").doc("driver_1").update({ approved: true }));
+  await assertSucceeds(ref(o).update(assign));
+
+  await assertFails(ref(x).get());
+  await assertFails(ref(x).update({ status: "ACCEPTED", updatedAt: now() }));
+  await assertFails(ref(d).update({ status: "DELIVERED", updatedAt: now() }));
+  await assertSucceeds(ref(d).update({ status: "ACCEPTED", updatedAt: now() }));
+});

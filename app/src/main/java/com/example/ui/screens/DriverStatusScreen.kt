@@ -78,6 +78,7 @@ fun DriverStatusDashboardScreen(
     onStartNewVehicle: () -> Unit,
     onResubmit: () -> Unit,
     onOpenDriverMap: () -> Unit = {},
+    onOpenLiveTrips: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
@@ -170,6 +171,19 @@ fun DriverStatusDashboardScreen(
                         Icon(Icons.Rounded.Map, contentDescription = null, tint = TimeboundBlueDeep, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("View Pickup & Delivery Map", color = TimeboundBlueDeep, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = onOpenLiveTrips,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = TimeboundInk),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("driver_open_live_trips_btn")
+                    ) {
+                        Icon(Icons.Rounded.LocalShipping, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open Live Trips & Jobs", color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -95,6 +96,7 @@ import com.example.data.model.CityEntity
 import com.example.data.model.GoodsTypeEntity
 import com.example.data.model.VehicleTypeEntity
 import com.example.data.repository.TimeboundRepository
+import com.example.dispatch.DispatchRepository
 import com.example.firebase.CloudRepository
 import com.example.firebase.FtlRateRepository
 import com.example.ui.MainViewModel
@@ -1388,6 +1390,7 @@ fun BookingConfirmSheet(
     cloudRepository: CloudRepository? = null,
     ftlRateRepository: FtlRateRepository? = null
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
     val session by viewModel.session.collectAsStateWithLifecycle()
@@ -1874,42 +1877,60 @@ fun BookingConfirmSheet(
                                 additionalRemarks = ftlForm.additionalRemarks
                             ).onSuccess { ref ->
                                 if (isFullTruck && validatedSchedule != null) {
-                                    ftlRateRepository?.createFtlLead(
-                                        idempotencyKey = sheetIdempotencyKey,
-                                        bookingRef = ref,
-                                        vendorCompany = ftlForm.vendorCompany.ifBlank { user?.companyName ?: "" },
-                                        originCity = originCity,
-                                        originAddress = effectiveOriginAddress,
-                                        destCity = destCity.name,
-                                        destState = destCity.state,
-                                        destAddress = effectiveDestAddress,
-                                        extraLoadingStops = extraLoadStops,
-                                        extraUnloadingStops = extraUnloadStops,
-                                        vehicleTypeName = vehicle.name,
-                                        goodsName = goods.name,
-                                        materialDescription = ftlForm.materialDescription,
-                                        weightTons = parsedWeight,
-                                        preferredLoadingDate = validatedSchedule.pickupDate,
-                                        distanceKm = distanceKm,
-                                        pickupDate = validatedSchedule.pickupDate,
-                                        pickupTime = validatedSchedule.pickupTime,
-                                        pickupDateTimeIso = validatedSchedule.pickupDateTimeIso,
-                                        pickupContactName = ftlForm.pickupContactName,
-                                        pickupContactMobile = ftlForm.pickupContactMobile,
-                                        deliveryDate = validatedSchedule.deliveryDate,
-                                        deliveryTime = validatedSchedule.deliveryTime,
-                                        deliveryDateTimeIso = validatedSchedule.deliveryDateTimeIso,
-                                        deliveryContactName = ftlForm.deliveryContactName,
-                                        deliveryContactMobile = ftlForm.deliveryContactMobile,
-                                        numberOfVehicles = ftlForm.numberOfVehicles,
-                                        quantityDescription = ftlForm.quantityDescription,
-                                        loadingInstructions = ftlForm.loadingInstructions,
-                                        unloadingInstructions = ftlForm.unloadingInstructions,
-                                        specialRequirements = ftlForm.specialRequirements,
-                                        gstNumber = ftlForm.gstNumber,
-                                        supportingDocName = ftlForm.supportingDocName,
-                                        additionalRemarks = ftlForm.additionalRemarks
-                                    )
+                                    val dispatchRepo = DispatchRepository.get(context)
+                                    val isCloudSignedIn = dispatchRepo.uid != null
+                                    val leadCloudResult = if (ftlRateRepository != null && isCloudSignedIn) {
+                                        ftlRateRepository.createFtlLead(
+                                            idempotencyKey = sheetIdempotencyKey,
+                                            bookingRef = ref,
+                                            vendorCompany = ftlForm.vendorCompany.ifBlank { user?.companyName ?: "" },
+                                            originCity = originCity,
+                                            originAddress = effectiveOriginAddress,
+                                            destCity = destCity.name,
+                                            destState = destCity.state,
+                                            destAddress = effectiveDestAddress,
+                                            extraLoadingStops = extraLoadStops,
+                                            extraUnloadingStops = extraUnloadStops,
+                                            vehicleTypeName = vehicle.name,
+                                            goodsName = goods.name,
+                                            materialDescription = ftlForm.materialDescription,
+                                            weightTons = parsedWeight,
+                                            preferredLoadingDate = validatedSchedule.pickupDate,
+                                            distanceKm = distanceKm,
+                                            pickupDate = validatedSchedule.pickupDate,
+                                            pickupTime = validatedSchedule.pickupTime,
+                                            pickupDateTimeIso = validatedSchedule.pickupDateTimeIso,
+                                            pickupContactName = ftlForm.pickupContactName,
+                                            pickupContactMobile = ftlForm.pickupContactMobile,
+                                            deliveryDate = validatedSchedule.deliveryDate,
+                                            deliveryTime = validatedSchedule.deliveryTime,
+                                            deliveryDateTimeIso = validatedSchedule.deliveryDateTimeIso,
+                                            deliveryContactName = ftlForm.deliveryContactName,
+                                            deliveryContactMobile = ftlForm.deliveryContactMobile,
+                                            numberOfVehicles = ftlForm.numberOfVehicles,
+                                            quantityDescription = ftlForm.quantityDescription,
+                                            loadingInstructions = ftlForm.loadingInstructions,
+                                            unloadingInstructions = ftlForm.unloadingInstructions,
+                                            specialRequirements = ftlForm.specialRequirements,
+                                            gstNumber = ftlForm.gstNumber,
+                                            supportingDocName = ftlForm.supportingDocName,
+                                            additionalRemarks = ftlForm.additionalRemarks
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                    val dispatchResult = if (isCloudSignedIn) {
+                                        dispatchRepo.createRequest(
+                                            bookingRef = ref,
+                                            origin = originCity,
+                                            destination = destCity.name,
+                                            vehicleType = vehicle.name,
+                                            pickupDate = "${validatedSchedule.pickupDate} ${validatedSchedule.pickupTime}",
+                                            contactPhone = ftlForm.pickupContactMobile.ifBlank { user?.mobileNumber.orEmpty() }
+                                        )
+                                    } else {
+                                        null
+                                    }
                                     cloudRepository?.saveCloudTrip(
                                         bookingRef = ref,
                                         originCity = originCity,
@@ -1922,7 +1943,23 @@ fun BookingConfirmSheet(
                                         status = "Rate Pending"
                                     )
                                     viewModel.clearExtraStops()
-                                    viewModel.showMessage("FTL booking submitted ($ref) • Awaiting Seller assignment")
+                                    val statusMsg = when {
+                                        !isCloudSignedIn ->
+                                            "Saved on this device ($ref) • Sign in with Google to send live to Supply Team"
+                                        leadCloudResult?.isSuccess == true && dispatchResult?.isSuccess == true ->
+                                            "FTL booking submitted ($ref) • Sent live to Supply Team"
+                                        dispatchResult?.isSuccess == true ->
+                                            "FTL booking submitted ($ref) • Sent to Live Trips"
+                                        leadCloudResult?.isSuccess == true ->
+                                            "FTL booking submitted ($ref) • Synced to Cloud Leads"
+                                        else -> {
+                                            val err = leadCloudResult?.exceptionOrNull()?.message
+                                                ?: dispatchResult?.exceptionOrNull()?.message
+                                                ?: "Check internet connection"
+                                            "Saved locally ($ref) • Cloud sync failed: $err"
+                                        }
+                                    }
+                                    viewModel.showMessage(statusMsg)
                                 } else {
                                     cloudRepository?.saveCloudTrip(
                                         bookingRef = ref,

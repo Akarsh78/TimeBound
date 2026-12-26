@@ -60,7 +60,8 @@ fun handleFirestoreError(
     }
 
     val jsonString = errorInfoJson.toString()
-    Log.e("FirestoreError", "Firestore Error: $jsonString")
+    // Never write user identifiers or emails to Logcat
+    Log.e("FirestoreError", "${operationType.value} $path failed: ${rootError.javaClass.simpleName}")
     return jsonString
 }
 

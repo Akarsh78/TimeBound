@@ -54,6 +54,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.model.UserRole
+import com.example.dispatch.DispatchRepository
+import com.example.dispatch.LiveTripsScreen
+import com.example.dispatch.createTripChannel
 import com.example.firebase.AiAssistantRepository
 import com.example.firebase.CloudRepository
 import com.example.firebase.FtlRateRepository
@@ -110,6 +113,7 @@ object Routes {
     const val CUSTOMER_PROFILE = "customer_profile"
     const val ADMIN_PANEL = "admin_panel"
     const val SELLER_DASHBOARD = "seller_dashboard"
+    const val LIVE_TRIPS = "live_trips"
 
     fun login(role: String) = "login/$role"
     fun locationPicker(isLoading: Boolean, isExtraStop: Boolean = false): String {
@@ -142,6 +146,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Must run immediately after super.onCreate before Compose UI, ViewModels, or Firebase calls.
         configureAppCheck(this, intent)
+        createTripChannel(this)
         enableEdgeToEdge()
         val app = application as TimeboundApp
         setContent {
@@ -163,6 +168,7 @@ class MainActivity : ComponentActivity() {
                         displayName = fbUser.displayName ?: "TIME BOUND User",
                         role = UserRole.CUSTOMER
                     )
+                    DispatchRepository.get(this@MainActivity).registerPushToken()
                 }
 
                 val vm: MainViewModel = viewModel(
@@ -232,8 +238,11 @@ private fun TimeboundRoot(
 
     val performFullSignOut: () -> Unit = {
         viewModel.logout()
-        signOutFirebase(credentialManager, scope) {
-            onRefreshFirebaseUser()
+        scope.launch {
+            DispatchRepository.get(context).removePushToken()
+            signOutFirebase(credentialManager, scope) {
+                onRefreshFirebaseUser()
+            }
         }
         navController.navigate(Routes.FIRST_AUTH) {
             popUpTo(0) { inclusive = true }
@@ -405,6 +414,7 @@ private fun TimeboundRoot(
                         onStartNewVehicle = { navController.navigate(Routes.DRIVER_REGISTER) },
                         onResubmit = { navController.navigate(Routes.DRIVER_REGISTER) },
                         onOpenDriverMap = { navController.navigate(Routes.routeMap(isDriverMode = true)) },
+                        onOpenLiveTrips = { navController.navigate(Routes.LIVE_TRIPS) },
                         onLogout = performFullSignOut
                     )
                 }
@@ -551,6 +561,7 @@ private fun TimeboundRoot(
                                 popUpTo(Routes.CUSTOMER_HOME)
                             }
                         },
+                        onOpenLiveTrips = { navController.navigate(Routes.LIVE_TRIPS) },
                         onLogout = performFullSignOut
                     )
                 }
@@ -559,6 +570,7 @@ private fun TimeboundRoot(
                     AdminPanelScreen(
                         viewModel = viewModel,
                         onLogout = performFullSignOut,
+                        onOpenLiveTrips = { navController.navigate(Routes.LIVE_TRIPS) },
                         ftlRateRepository = if (firebaseUser != null) ftlRateRepository else null
                     )
                 }
@@ -566,7 +578,15 @@ private fun TimeboundRoot(
                 composable(Routes.SELLER_DASHBOARD) {
                     SellerDashboardScreen(
                         viewModel = viewModel,
+                        onOpenLiveTrips = { navController.navigate(Routes.LIVE_TRIPS) },
                         onLogout = performFullSignOut
+                    )
+                }
+
+                composable(Routes.LIVE_TRIPS) {
+                    LiveTripsScreen(
+                        resolveRole = { uid -> ftlRateRepository.resolveEffectiveRole(uid) },
+                        onBack = { navController.popBackStack() }
                     )
                 }
             }

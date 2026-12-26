@@ -21,7 +21,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -51,6 +53,7 @@ import com.example.data.model.FtlLeadEntity
 import com.example.data.model.FtlLeadStatus
 import com.example.data.model.RateStatus
 import com.example.data.model.UserRole
+import com.example.firebase.FtlRateRepository
 import com.example.ui.MainViewModel
 import com.example.ui.components.FtlLeadStatusBadge
 import com.example.ui.components.RateStatusBadge
@@ -84,9 +87,11 @@ fun FtlLeadsDashboardTab(
     viewModel: MainViewModel,
     actorName: String,
     actorRole: String,
-    isWide: Boolean
+    isWide: Boolean,
+    ftlRateRepository: FtlRateRepository? = null
 ) {
     val scope = rememberCoroutineScope()
+    var showCloudLeads by remember(ftlRateRepository) { mutableStateOf(ftlRateRepository != null) }
     val leads by viewModel.allFtlLeads.collectAsStateWithLifecycle()
     val settings by viewModel.ftlSettings.collectAsStateWithLifecycle()
     val metrics by viewModel.ftlDashboardMetrics.collectAsStateWithLifecycle()
@@ -268,48 +273,86 @@ fun FtlLeadsDashboardTab(
         }
     }
 
-    if (isWide) {
-        Row(modifier = Modifier.fillMaxSize()) {
-            listContent(Modifier.weight(0.52f).fillMaxHeight().background(TimeboundCanvas))
-            Box(
+    val sourceToggleBar: @Composable () -> Unit = {
+        if (ftlRateRepository != null) {
+            Row(
                 modifier = Modifier
-                    .weight(0.48f)
-                    .fillMaxHeight()
+                    .fillMaxWidth()
                     .background(TimeboundWhite)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (selectedLead != null) {
-                    FtlLeadRateDetailPanel(
-                        lead = selectedLead,
-                        settings = settings,
-                        actorName = actorName,
-                        actorRole = actorRole,
-                        viewModel = viewModel
-                    )
-                } else {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Select an FTL lead to manage manual rates.", color = TimeboundTextSecondary)
-                    }
-                }
+                FilterChip(
+                    selected = showCloudLeads,
+                    onClick = { showCloudLeads = true },
+                    leadingIcon = { Icon(Icons.Rounded.CloudDone, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    label = { Text("Cloud Leads (Live)", maxLines = 1) },
+                    modifier = Modifier.height(48.dp).testTag("ftl_source_cloud_chip")
+                )
+                FilterChip(
+                    selected = !showCloudLeads,
+                    onClick = { showCloudLeads = false },
+                    leadingIcon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    label = { Text("This Device (${leads.size})", maxLines = 1) },
+                    modifier = Modifier.height(48.dp).testTag("ftl_source_local_chip")
+                )
             }
         }
-    } else {
-        listContent(Modifier.fillMaxSize().background(TimeboundCanvas))
-        if (selectedLeadId != null) {
-            val modalLead = leads.firstOrNull { it.id == selectedLeadId }
-            if (modalLead != null) {
-                Dialog(
-                    onDismissRequest = { selectedLeadId = null },
-                    properties = DialogProperties(usePlatformDefaultWidth = false)
-                ) {
-                    Surface(modifier = Modifier.fillMaxSize(), color = TimeboundWhite) {
-                        FtlLeadRateDetailPanel(
-                            lead = modalLead,
-                            settings = settings,
-                            actorName = actorName,
-                            actorRole = actorRole,
-                            viewModel = viewModel,
-                            onClose = { selectedLeadId = null }
-                        )
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        sourceToggleBar()
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (showCloudLeads && ftlRateRepository != null) {
+                CloudFtlLeadsPanel(
+                    ftlRateRepository = ftlRateRepository,
+                    isWide = isWide,
+                    onFeedback = { viewModel.showMessage(it) }
+                )
+            } else if (isWide) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    listContent(Modifier.weight(0.52f).fillMaxHeight().background(TimeboundCanvas))
+                    Box(
+                        modifier = Modifier
+                            .weight(0.48f)
+                            .fillMaxHeight()
+                            .background(TimeboundWhite)
+                    ) {
+                        if (selectedLead != null) {
+                            FtlLeadRateDetailPanel(
+                                lead = selectedLead,
+                                settings = settings,
+                                actorName = actorName,
+                                actorRole = actorRole,
+                                viewModel = viewModel
+                            )
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("Select an FTL lead to manage manual rates.", color = TimeboundTextSecondary)
+                            }
+                        }
+                    }
+                }
+            } else {
+                listContent(Modifier.fillMaxSize().background(TimeboundCanvas))
+                if (selectedLeadId != null) {
+                    val modalLead = leads.firstOrNull { it.id == selectedLeadId }
+                    if (modalLead != null) {
+                        Dialog(
+                            onDismissRequest = { selectedLeadId = null },
+                            properties = DialogProperties(usePlatformDefaultWidth = false)
+                        ) {
+                            Surface(modifier = Modifier.fillMaxSize(), color = TimeboundWhite) {
+                                FtlLeadRateDetailPanel(
+                                    lead = modalLead,
+                                    settings = settings,
+                                    actorName = actorName,
+                                    actorRole = actorRole,
+                                    viewModel = viewModel,
+                                    onClose = { selectedLeadId = null }
+                                )
+                            }
+                        }
                     }
                 }
             }

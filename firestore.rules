@@ -150,7 +150,74 @@ service cloud.firestore {
         (!changed.hasAny(['vendorResponseNote']) || (data.vendorResponseNote is string && data.vendorResponseNote.size() <= 1000));
     }
 
-    function canUpdateFtlLead(r, changed) {
+    function preRateStatuses() {
+      return ['NEW_LEAD', 'SELLER_ASSIGNED', 'SELLER_ACCEPTED', 'SELLER_REJECTED', 'RATE_PENDING'];
+    }
+    function openStatuses() {
+      return ['NEW_LEAD', 'SELLER_ASSIGNED', 'SELLER_ACCEPTED', 'SELLER_REJECTED', 'RATE_PENDING', 'SUPPLY_REVIEW',
+        'RATE_ENTERED', 'PENDING_APPROVAL', 'RATE_FINALISED', 'RATE_SHARED', 'NEGOTIATION'];
+    }
+    function sharedKeys() {
+      return ['sharedRateId', 'sharedRevisionNumber', 'sharedFreightRate', 'sharedAdditionalCharges', 'sharedTotalAmount',
+        'sharedVehicleType', 'sharedOrigin', 'sharedDestination', 'sharedValidUntil', 'sharedRemarks',
+        'sharedByUid', 'sharedByName', 'sharedAt'];
+    }
+    // validUntil is YYYY-MM-DD and lasts to the end of that day in India (UTC+05:30)
+    function quoteNotExpired(d) {
+      return d.sharedValidUntil is string && d.sharedValidUntil.size() >= 10 &&
+        request.time < timestamp.date(int(d.sharedValidUntil[0:4]), int(d.sharedValidUntil[5:7]), int(d.sharedValidUntil[8:10]))
+          + duration.value(1110, 'm');
+    }
+    function approvalDisabled() {
+      return exists(/databases/$(database)/documents/ftl_config/rate_settings) &&
+        get(/databases/$(database)/documents/ftl_config/rate_settings).data.approvalRequired == false;
+    }
+    // Rate entry / submit / approve / reject: status pairs only, never any customer-visible price
+    function isRateStep(changed) {
+      return changed.hasOnly(['leadStatus', 'rateStatus', 'activeRevisionNumber', 'updatedAt']) &&
+        existing().leadStatus in openStatuses() &&
+        incoming().activeRevisionNumber >= existing().activeRevisionNumber &&
+        (
+          (incoming().rateStatus in ['RATE_ENTERED', 'RATE_REVISED'] &&
+            incoming().leadStatus in ['RATE_ENTERED', 'NEGOTIATION']) ||
+          (incoming().rateStatus == 'PENDING_APPROVAL' && incoming().leadStatus == 'PENDING_APPROVAL' &&
+            existing().rateStatus in ['RATE_ENTERED', 'RATE_REVISED']) ||
+          (incoming().rateStatus == 'RATE_REJECTED' && incoming().leadStatus == 'SUPPLY_REVIEW' &&
+            existing().rateStatus in ['RATE_ENTERED', 'RATE_REVISED', 'PENDING_APPROVAL'])
+        );
+    }
+    function isApproveStep(changed) {
+      return changed.hasOnly(['leadStatus', 'rateStatus', 'updatedAt']) &&
+        existing().leadStatus in openStatuses() &&
+        existing().rateStatus in ['RATE_ENTERED', 'RATE_REVISED', 'PENDING_APPROVAL'] &&
+        incoming().rateStatus == 'RATE_APPROVED' && incoming().leadStatus == 'RATE_FINALISED';
+    }
+    // Publishing a quote: every amount must equal the approved current revision
+    function isShareStep(leadId, changed) {
+      let rev = get(/databases/$(database)/documents/ftl_leads/$(leadId)/internal_rates/$(incoming().sharedRateId)).data;
+      return changed.hasOnly(sharedKeys().concat(['leadStatus', 'rateStatus', 'vendorResponseStatus', 'updatedAt'])) &&
+        existing().leadStatus in openStatuses() &&
+        existing().rateStatus == 'RATE_APPROVED' &&
+        incoming().rateStatus == 'RATE_SHARED' && incoming().leadStatus == 'RATE_SHARED' &&
+        incoming().vendorResponseStatus == 'NONE' &&
+        rev.currentRevision == true && rev.rateStatus in ['RATE_APPROVED', 'RATE_SHARED'] &&
+        incoming().sharedTotalAmount == rev.totalAmount &&
+        incoming().sharedFreightRate == rev.proposedFreightRate &&
+        incoming().sharedAdditionalCharges == rev.additionalCharges &&
+        incoming().sharedValidUntil == rev.validUntil &&
+        quoteNotExpired(incoming());
+    }
+    // Fulfilment moves exactly one step forward
+    function isNextFulfilmentStep(changed) {
+      return changed.hasOnly(['leadStatus', 'updatedAt']) &&
+        existing().leadStatus in ['ORDER_CONFIRMED', 'TRUCK_ASSIGNED', 'PICKUP', 'IN_TRANSIT', 'DELIVERED', 'POD_SUBMITTED'] &&
+        incoming().leadStatus == {
+          'ORDER_CONFIRMED': 'TRUCK_ASSIGNED', 'TRUCK_ASSIGNED': 'PICKUP', 'PICKUP': 'IN_TRANSIT',
+          'IN_TRANSIT': 'DELIVERED', 'DELIVERED': 'POD_SUBMITTED', 'POD_SUBMITTED': 'ORDER_COMPLETED'
+        }[existing().leadStatus];
+    }
+
+    function canUpdateFtlLead(leadId, r, changed) {
       return
         // Action 0: Owner/Admin assigns or reassigns a Seller
         (isOwnerRole(r) &&
@@ -162,52 +229,33 @@ service cloud.firestore {
           ]) &&
           incoming().assignedSellerUid is string && incoming().assignedSellerUid.size() >= 1 &&
           incoming().assignedByUid == request.auth.uid &&
-          incoming().sellerResponseStatus == 'PENDING'
+          incoming().sellerResponseStatus == 'PENDING' &&
+          !(existing().leadStatus in ['CANCELLED', 'ORDER_COMPLETED']) &&
+          (incoming().leadStatus == existing().leadStatus ||
+            (existing().leadStatus in preRateStatuses() && incoming().leadStatus == 'SELLER_ASSIGNED'))
         ) ||
-        // Action 1: Owner/Admin can approve, reject, share, or advance FTL workflow
-        (isOwnerRole(r) &&
-          changed.hasOnly([
-            'leadStatus', 'rateStatus', 'activeRevisionNumber',
-            'sharedRevisionNumber', 'sharedFreightRate', 'sharedAdditionalCharges',
-            'sharedTotalAmount', 'sharedVehicleType', 'sharedOrigin', 'sharedDestination',
-            'sharedValidUntil', 'sharedRemarks', 'sharedByUid', 'sharedByName', 'sharedAt',
-            'vendorResponseStatus', 'updatedAt'
-          ]) &&
-          (incoming().rateStatus != 'RATE_SHARED' ||
-            (existing().rateStatus in ['RATE_APPROVED', 'RATE_SHARED'] && incoming().sharedTotalAmount > 0))
-        ) ||
-        // Action 2: Supply Team can enter/revise status (never self-approve when approvalRequired != false)
-        (r == 'SUPPLY_TEAM' &&
-          changed.hasOnly([
-            'leadStatus', 'rateStatus', 'activeRevisionNumber',
-            'sharedRevisionNumber', 'sharedFreightRate', 'sharedAdditionalCharges',
-            'sharedTotalAmount', 'sharedVehicleType', 'sharedOrigin', 'sharedDestination',
-            'sharedValidUntil', 'sharedRemarks', 'sharedByUid', 'sharedByName', 'sharedAt',
-            'vendorResponseStatus', 'updatedAt'
-          ]) &&
-          (incoming().rateStatus in ['RATE_PENDING', 'RATE_ENTERED', 'PENDING_APPROVAL', 'RATE_REVISED'] ||
-            (incoming().rateStatus == 'RATE_SHARED' && existing().rateStatus == 'RATE_APPROVED' && incoming().sharedTotalAmount > 0) ||
-            (incoming().rateStatus == 'RATE_APPROVED' &&
-              exists(/databases/$(database)/documents/ftl_config/rate_settings) &&
-              get(/databases/$(database)/documents/ftl_config/rate_settings).data.approvalRequired == false))
-        ) ||
-        // Action 3: Operations can advance confirmed order fulfillment stages
-        (isOpsRole(r) &&
-          existing().leadStatus in ['ORDER_CONFIRMED', 'TRUCK_ASSIGNED', 'PICKUP', 'IN_TRANSIT', 'DELIVERED', 'POD_SUBMITTED'] &&
-          changed.hasOnly(['leadStatus', 'updatedAt']) &&
-          incoming().leadStatus in ['TRUCK_ASSIGNED', 'PICKUP', 'IN_TRANSIT', 'DELIVERED', 'POD_SUBMITTED', 'ORDER_COMPLETED']
-        ) ||
-        // Action 3b: Assigned Seller can accept/reject (reason required), coordinate with Supply, or update progress (ZERO rate access!)
+        // Actions 1-3: staff rate steps, approval, sharing and fulfilment
+        (isSupplyRole(r) && isRateStep(changed)) ||
+        (isOwnerRole(r) && isApproveStep(changed)) ||
+        (r == 'SUPPLY_TEAM' && approvalDisabled() && isApproveStep(changed)) ||
+        (isSupplyRole(r) && changed.hasAny(['sharedRateId']) && isShareStep(leadId, changed)) ||
+        (isOpsRole(r) && isNextFulfilmentStep(changed)) ||
+        // Action 3b: Assigned Seller responds, coordinates, or confirms an open quote (no rate writes)
         (isSellerRole(r) &&
           existing().assignedSellerUid == request.auth.uid &&
           changed.hasOnly([
             'sellerResponseStatus', 'sellerResponseNote', 'sellerRespondedAt',
             'sellerProgressNote', 'sellerLastActionAt', 'leadStatus', 'updatedAt'
           ]) &&
-          incoming().rateStatus == existing().rateStatus &&
+          existing().leadStatus in openStatuses().concat(['ORDER_CONFIRMED', 'TRUCK_ASSIGNED', 'PICKUP', 'IN_TRANSIT', 'DELIVERED', 'POD_SUBMITTED']) &&
           (incoming().sellerResponseStatus != 'REJECTED' ||
             (incoming().sellerResponseNote is string && incoming().sellerResponseNote.size() >= 3)) &&
-          incoming().leadStatus in ['SELLER_ASSIGNED', 'SELLER_ACCEPTED', 'SELLER_REJECTED', 'RATE_PENDING', 'SUPPLY_REVIEW', 'ORDER_CONFIRMED']
+          (incoming().leadStatus == existing().leadStatus ||
+            (existing().leadStatus in preRateStatuses() &&
+              incoming().leadStatus in ['SELLER_ACCEPTED', 'SELLER_REJECTED', 'RATE_PENDING']) ||
+            (existing().leadStatus == 'RATE_SHARED' && incoming().leadStatus == 'ORDER_CONFIRMED' &&
+              existing().rateStatus == 'RATE_SHARED' && existing().vendorResponseStatus == 'NONE' &&
+              quoteNotExpired(existing())))
         ) ||
         // Action 4: Vendor responds to an EXPLICITLY SHARED quotation only (cannot tamper with rate fields)
         (existing().vendorUserId == request.auth.uid &&
@@ -216,7 +264,7 @@ service cloud.firestore {
           changed.hasOnly(['vendorResponseStatus', 'vendorResponseNote', 'vendorRespondedAt', 'leadStatus', 'updatedAt']) &&
           incoming().rateStatus == existing().rateStatus &&
           (
-            (incoming().vendorResponseStatus == 'ACCEPTED' && incoming().leadStatus == 'ORDER_CONFIRMED') ||
+            (incoming().vendorResponseStatus == 'ACCEPTED' && incoming().leadStatus == 'ORDER_CONFIRMED' && quoteNotExpired(existing())) ||
             (incoming().vendorResponseStatus == 'REJECTED' && incoming().leadStatus == 'SUPPLY_REVIEW') ||
             (incoming().vendorResponseStatus == 'NEGOTIATION_REQUESTED' && incoming().leadStatus == 'NEGOTIATION' &&
               (!exists(/databases/$(database)/documents/ftl_config/rate_settings) ||
@@ -357,6 +405,15 @@ service cloud.firestore {
         isValidTimestamp(data.createdAt);
     }
 
+    function isTopRole() {
+      return callerRole() in ['OWNER', 'SUPER_ADMIN'];
+    }
+    // Admins manage staff below them; nobody edits their own role (except the bootstrap owner)
+    function canManageRole(userId, newRole) {
+      return (userId != request.auth.uid || isBootstrapOwner()) &&
+        (isTopRole() || !(newRole in ['OWNER', 'SUPER_ADMIN', 'ADMIN']));
+    }
+
     // --- Trusted RBAC Roles Collection ---
     match /roles/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isOwnerOrAdmin());
@@ -364,11 +421,13 @@ service cloud.firestore {
       allow create: if isValidId(userId) && isOwnerOrAdmin() &&
         incoming().keys().hasAll(['userId', 'role', 'active', 'assignedByUid', 'createdAt', 'updatedAt']) &&
         incoming().keys().hasOnly(['userId', 'email', 'displayName', 'employeeId', 'role', 'active', 'assignedByUid', 'assignedByName', 'createdAt', 'updatedAt']) &&
-        isValidRoleAssignment(incoming(), userId);
+        isValidRoleAssignment(incoming(), userId) &&
+        canManageRole(userId, incoming().role);
       allow update: if isValidId(userId) && isOwnerOrAdmin() &&
         isValidRoleAssignment(incoming(), userId) &&
         incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt;
+        incoming().createdAt == existing().createdAt &&
+        canManageRole(userId, incoming().role) && canManageRole(userId, existing().role);
       allow delete: if false;
     }
 
@@ -389,7 +448,7 @@ service cloud.firestore {
     // --- Central FTL Leads (Zero Internal/Unapproved Rates Stored Here!) ---
     match /ftl_leads/{leadId} {
       allow get: if isValidId(leadId) && isSignedIn() &&
-        (existing().vendorUserId == request.auth.uid || isOperationsStaff() ||
+        (resource == null || existing().vendorUserId == request.auth.uid || isOperationsStaff() ||
           (isSellerRole(callerRole()) && existing().assignedSellerUid == request.auth.uid));
       allow list: if isSignedIn() &&
         (resource.data.vendorUserId == request.auth.uid || isOperationsStaff() ||
@@ -428,7 +487,7 @@ service cloud.firestore {
         incoming().vendorUserId == existing().vendorUserId &&
         incoming().createdAt == existing().createdAt &&
         isValidFtlLeadUpdate(incoming(), incoming().diff(existing()).affectedKeys()) &&
-        canUpdateFtlLead(callerRole(), incoming().diff(existing()).affectedKeys());
+        canUpdateFtlLead(leadId, callerRole(), incoming().diff(existing()).affectedKeys());
 
       allow delete: if false;
 
@@ -487,15 +546,27 @@ service cloud.firestore {
           incoming().enteredByUid == existing().enteredByUid &&
           incoming().createdAt == existing().createdAt && (
             // Owner/Admin can approve, reject, mark non-current, or mark shared
-            (isOwnerOrAdmin() &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'proposedFreightRate', 'additionalCharges', 'totalAmount',
-                'vehicleType', 'origin', 'destination', 'validUntil',
-                'quotationRemarks', 'internalNotes', 'rateStatus', 'currentRevision',
-                'approvedByUid', 'approvedByName', 'approvedAt', 'approvalRemarks',
-                'sharedByUid', 'sharedByName', 'sharedAt', 'updatedAt'
-              ])
-            ) ||
+            (isOwnerOrAdmin() && (
+              // Amounts are editable only while still a draft
+              (existing().rateStatus in ['RATE_ENTERED', 'RATE_REVISED', 'RATE_REJECTED'] &&
+                incoming().rateStatus in ['RATE_ENTERED', 'RATE_REVISED', 'PENDING_APPROVAL', 'RATE_REJECTED'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'proposedFreightRate', 'additionalCharges', 'totalAmount', 'vehicleType', 'origin', 'destination',
+                  'validUntil', 'quotationRemarks', 'internalNotes', 'rateStatus', 'currentRevision',
+                  'approvedByUid', 'approvedByName', 'approvedAt', 'approvalRemarks', 'updatedAt'
+                ])) ||
+              // Approve or reject: decision fields only
+              (existing().rateStatus in ['RATE_ENTERED', 'RATE_REVISED', 'PENDING_APPROVAL'] &&
+                existing().currentRevision == true &&
+                incoming().rateStatus in ['RATE_APPROVED', 'RATE_REJECTED'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'rateStatus', 'approvedByUid', 'approvedByName', 'approvedAt', 'approvalRemarks', 'updatedAt'
+                ])) ||
+              (existing().rateStatus == 'RATE_APPROVED' && incoming().rateStatus == 'RATE_SHARED' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['rateStatus', 'sharedByUid', 'sharedByName', 'sharedAt', 'updatedAt'])) ||
+              (incoming().currentRevision == false &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['currentRevision', 'updatedAt']))
+            )) ||
             // Supply Team can edit unapproved drafts, mark non-current on revision, submit for approval, or share APPROVED rate
             (isSupplyTeam() &&
               (
@@ -546,7 +617,10 @@ service cloud.firestore {
           isValidRateHistoryEvent(incoming(), leadId) && (
             isSupplyTeam() ||
             (incoming().action in ['VENDOR_ACCEPTED', 'VENDOR_REJECTED', 'VENDOR_NEGOTIATION_REQUESTED'] &&
-              get(/databases/$(database)/documents/ftl_leads/$(leadId)).data.vendorUserId == request.auth.uid)
+              incoming().actorRole == 'CUSTOMER' &&
+              get(/databases/$(database)/documents/ftl_leads/$(leadId)).data.vendorUserId == request.auth.uid &&
+              get(/databases/$(database)/documents/ftl_leads/$(leadId)).data.rateStatus == 'RATE_SHARED' &&
+              incoming().amountSnapshot == get(/databases/$(database)/documents/ftl_leads/$(leadId)).data.sharedTotalAmount)
           );
         allow update, delete: if false;
       }
@@ -560,6 +634,7 @@ service cloud.firestore {
         incoming().keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityRef', 'details', 'createdAt']) &&
         incoming().keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityRef', 'details', 'createdAt']) &&
         isValidAuditLog(incoming()) &&
+        (incoming().actorRole == 'CUSTOMER' || incoming().actorRole == callerRole()) &&
         (isSupplyTeam() || incoming().action in ['FTL_LEAD_CREATED', 'VENDOR_ACCEPTED', 'VENDOR_REJECTED', 'VENDOR_NEGOTIATION_REQUESTED', 'SELLER_ACCEPTED', 'SELLER_REJECTED', 'SELLER_PROGRESS_UPDATED', 'SELLER_SENT_TO_SUPPLY', 'SELLER_BOOKING_CONFIRMED']);
       allow update, delete: if false;
     }
@@ -585,7 +660,7 @@ service cloud.firestore {
         (!('walletBalance' in incoming()) || incoming().walletBalance == existing().walletBalance) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'companyName', 'updatedAt']);
 
-      allow delete: if isValidId(userId) && isOwner(userId);
+      allow delete: if false;
 
       match /trips/{tripId} {
         allow get: if isValidId(userId) && isValidId(tripId) && isOwner(userId);
@@ -595,7 +670,8 @@ service cloud.firestore {
           incoming().keys().hasAll(['userId', 'bookingRef', 'originCity', 'destCity', 'vehicleTypeName', 'goodsName', 'loadType', 'distanceKm', 'estimatedFare', 'status', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['userId', 'bookingRef', 'originCity', 'destCity', 'vehicleTypeName', 'goodsName', 'loadType', 'distanceKm', 'estimatedFare', 'status', 'createdAt', 'updatedAt']) &&
           isValidCloudTrip(incoming(), userId) &&
-          incoming().status in ['Rate Pending', 'Confirmed'];
+          ((incoming().loadType == 'Full Truck' && incoming().status == 'Rate Pending' && incoming().estimatedFare == 0) ||
+            (incoming().loadType == 'Part Load' && incoming().status == 'Confirmed'));
 
         allow update: if isValidId(userId) && isValidId(tripId) && isOwner(userId) &&
           isValidCloudTrip(incoming(), userId) &&
@@ -605,7 +681,7 @@ service cloud.firestore {
           existing().status in ['Rate Pending', 'Confirmed'] &&
           incoming().status == 'Cancelled';
 
-        allow delete: if isValidId(userId) && isValidId(tripId) && isOwner(userId);
+        allow delete: if false;
       }
 
       match /chat_messages/{messageId} {
@@ -645,6 +721,90 @@ service cloud.firestore {
 
         allow update: if false;
         allow delete: if isValidId(userId) && isValidId(checkId) && isOwner(userId);
+      }
+    }
+
+    // --- Live dispatch: customer -> staff -> driver ---
+    function changedKeys() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function onlyStatus() { return changedKeys().hasOnly(['status', 'updatedAt']); }
+    function move(from, to) { return resource.data.status == from && request.resource.data.status == to; }
+
+    match /drivers/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isOpsRole(callerRole()));
+      allow create, update: if isSignedIn() && request.auth.uid == uid &&
+        request.resource.data.keys().hasOnly(['name', 'phone', 'vehicleNumber', 'approved']) &&
+        request.resource.data.approved == false &&
+        request.resource.data.name is string && request.resource.data.name.size() <= 80 &&
+        request.resource.data.phone is string && request.resource.data.phone.size() <= 15 &&
+        request.resource.data.vehicleNumber is string && request.resource.data.vehicleNumber.size() <= 20;
+      allow update: if isSignedIn() && isOwnerRole(callerRole()) && changedKeys().hasOnly(['approved']) &&
+        request.resource.data.approved is bool;
+    }
+
+    match /device_tokens/{uid} {
+      allow read, delete: if isSignedIn() && request.auth.uid == uid;
+      allow create, update: if isSignedIn() && request.auth.uid == uid &&
+        request.resource.data.keys().hasOnly(['token']) && request.resource.data.token is string;
+    }
+
+    match /dispatch_requests/{id} {
+      allow read: if isSignedIn() && (resource.data.customerUid == request.auth.uid ||
+        resource.data.driverUid == request.auth.uid || isOpsRole(callerRole()));
+
+      allow create: if isSignedIn() &&
+        request.resource.data.customerUid == request.auth.uid &&
+        id == request.auth.uid + '_' + request.resource.data.bookingRef &&
+        request.resource.data.status == 'REQUESTED' && request.resource.data.price == 0 &&
+        request.resource.data.driverUid == '' && request.resource.data.driverName == '' &&
+        request.resource.data.driverPhone == '' && request.resource.data.vehicleNumber == '' &&
+        request.resource.data.keys().hasOnly(['customerUid', 'bookingRef', 'origin', 'destination', 'vehicleType',
+          'pickupDate', 'contactPhone', 'status', 'price', 'driverUid', 'driverName', 'driverPhone', 'vehicleNumber',
+          'createdAt', 'updatedAt']) &&
+        request.resource.data.origin is string && request.resource.data.origin.size() <= 140 &&
+        request.resource.data.destination is string && request.resource.data.destination.size() <= 140;
+
+      // Customer: accept, ask again, or cancel before a driver is assigned
+      allow update: if isSignedIn() && resource.data.customerUid == request.auth.uid && onlyStatus() &&
+        (move('QUOTED', 'CONFIRMED') || move('QUOTED', 'REQUESTED') ||
+          (resource.data.status in ['REQUESTED', 'PRICE_PROPOSED', 'QUOTED', 'CONFIRMED'] &&
+            request.resource.data.status == 'CANCELLED'));
+
+      // Supply Team: submit a price for approval (the amount lives in private/price)
+      allow update: if isSignedIn() && isSupplyRole(callerRole()) && onlyStatus() &&
+        resource.data.status in ['REQUESTED', 'PRICE_PROPOSED'] && request.resource.data.status == 'PRICE_PROPOSED';
+
+      // Approver: send the price to the customer
+      allow update: if isSignedIn() &&
+        (isOwnerRole(callerRole()) || (callerRole() == 'SUPPLY_TEAM' && approvalDisabled())) &&
+        changedKeys().hasOnly(['status', 'price', 'updatedAt']) &&
+        resource.data.status in ['REQUESTED', 'PRICE_PROPOSED'] && request.resource.data.status == 'QUOTED' &&
+        request.resource.data.price is int && request.resource.data.price > 0;
+
+      // Staff: assign an approved driver
+      allow update: if isSignedIn() && isOpsRole(callerRole()) && move('CONFIRMED', 'ASSIGNED') &&
+        changedKeys().hasOnly(['status', 'driverUid', 'driverName', 'driverPhone', 'vehicleNumber', 'updatedAt']) &&
+        get(/databases/$(database)/documents/drivers/$(request.resource.data.driverUid)).data.approved == true &&
+        get(/databases/$(database)/documents/drivers/$(request.resource.data.driverUid)).data.name == request.resource.data.driverName &&
+        get(/databases/$(database)/documents/drivers/$(request.resource.data.driverUid)).data.phone == request.resource.data.driverPhone &&
+        get(/databases/$(database)/documents/drivers/$(request.resource.data.driverUid)).data.vehicleNumber == request.resource.data.vehicleNumber;
+
+      // Assigned driver: accept and move one step at a time
+      allow update: if isSignedIn() && resource.data.driverUid == request.auth.uid && onlyStatus() &&
+        (move('ASSIGNED', 'ACCEPTED') || move('ACCEPTED', 'PICKUP') || move('PICKUP', 'IN_TRANSIT') ||
+          move('IN_TRANSIT', 'DELIVERED'));
+
+      // Assigned driver: decline
+      allow update: if isSignedIn() && resource.data.driverUid == request.auth.uid && move('ASSIGNED', 'CONFIRMED') &&
+        changedKeys().hasOnly(['status', 'driverUid', 'driverName', 'driverPhone', 'vehicleNumber', 'updatedAt']) &&
+        request.resource.data.driverUid == '' && request.resource.data.driverName == '' &&
+        request.resource.data.driverPhone == '' && request.resource.data.vehicleNumber == '';
+
+      match /private/{doc} {
+        allow read: if isSignedIn() && isSupplyRole(callerRole());
+        allow create, update: if isSignedIn() && isSupplyRole(callerRole()) && doc == 'price' &&
+          request.resource.data.keys().hasOnly(['price', 'byUid']) &&
+          request.resource.data.byUid == request.auth.uid &&
+          request.resource.data.price is int && request.resource.data.price > 0;
       }
     }
   }

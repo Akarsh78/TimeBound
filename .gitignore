@@ -22,3 +22,6 @@ debug.keystore
 *.jks
 *.keystore
 .build-outputs/
+
+functions/node_modules/
+functions/.env*

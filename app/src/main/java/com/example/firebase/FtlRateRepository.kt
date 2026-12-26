@@ -71,7 +71,7 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
 
     fun currentUidOrNull(): String? = auth.currentUser?.uid
 
-    private suspend fun resolveEffectiveRole(uid: String): String {
+    suspend fun resolveEffectiveRole(uid: String): String {
         if (isBootstrapOwner()) return UserRole.OWNER
         return try {
             val snap = db.collection("roles").document(uid).get().await()
@@ -559,8 +559,12 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
                 .await()
             val activeDoc = ratesSnap.documents.firstOrNull()
             val activeDocStatus = activeDoc?.getString("rateStatus")
+            if (currentLeadStatus == FtlLeadStatus.CANCELLED || currentLeadStatus in FtlLeadStatus.CONFIRMED_AND_ACTIVE) {
+                throw IllegalStateException("This order is confirmed or cancelled, so its rate can no longer change.")
+            }
 
             val mustCreateRevision = forceNewRevision || activeDoc == null || activeDocStatus in setOf(
+                RateStatus.PENDING_APPROVAL,
                 RateStatus.RATE_APPROVED,
                 RateStatus.RATE_SHARED,
                 RateStatus.RATE_REJECTED
@@ -788,6 +792,11 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
             if (!leadSnap.exists() || !rateSnap.exists()) throw IllegalStateException("Lead or rate revision not found.")
 
             val prevStatus = rateSnap.getString("rateStatus") ?: RateStatus.PENDING_APPROVAL
+            if (prevStatus !in setOf(RateStatus.PENDING_APPROVAL, RateStatus.RATE_ENTERED, RateStatus.RATE_REVISED) ||
+                rateSnap.getBoolean("currentRevision") != true
+            ) {
+                throw IllegalStateException("Only the current, unapproved revision can be approved or rejected.")
+            }
             val newRateStatus = if (approve) RateStatus.RATE_APPROVED else RateStatus.RATE_REJECTED
             val newLeadStatus = if (approve) FtlLeadStatus.RATE_FINALISED else FtlLeadStatus.SUPPLY_REVIEW
             val revNum = rateSnap.getLong("revisionNumber") ?: 1L
@@ -882,6 +891,9 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
             val origin = rateSnap.getString("origin") ?: ""
             val destination = rateSnap.getString("destination") ?: ""
             val validUntil = rateSnap.getString("validUntil") ?: ""
+            if (!isValidDateIso(validUntil)) {
+                throw IllegalStateException("This quotation has expired. Create a new revision before sharing.")
+            }
             val publicRemarks = rateSnap.getString("quotationRemarks") ?: ""
             val bookingRef = leadSnap.getString("bookingRef") ?: leadId
 
@@ -899,6 +911,7 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
             val publicLeadUpdates = buildMap<String, Any> {
                 put("leadStatus", FtlLeadStatus.RATE_SHARED)
                 put("rateStatus", RateStatus.RATE_SHARED)
+                put("sharedRateId", rateId)
                 put("sharedRevisionNumber", revNum)
                 put("sharedFreightRate", freight)
                 put("sharedAdditionalCharges", extras)
@@ -975,7 +988,13 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
                 throw IllegalStateException("This quotation is not currently open for vendor response.")
             }
             val nextLeadStatus = when (response) {
-                VendorQuoteResponse.ACCEPTED -> FtlLeadStatus.ORDER_CONFIRMED
+                VendorQuoteResponse.ACCEPTED -> {
+                    val validUntil = leadSnap.getString("sharedValidUntil") ?: ""
+                    if (!isValidDateIso(validUntil)) {
+                        throw IllegalStateException("This quotation has expired. Ask the Supply Team for a revised quote.")
+                    }
+                    FtlLeadStatus.ORDER_CONFIRMED
+                }
                 VendorQuoteResponse.REJECTED -> FtlLeadStatus.SUPPLY_REVIEW
                 VendorQuoteResponse.NEGOTIATION_REQUESTED -> {
                     val cfg = db.collection("ftl_config").document(RATE_SETTINGS_DOC_ID).get().await()
