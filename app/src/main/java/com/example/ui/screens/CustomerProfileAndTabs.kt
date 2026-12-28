@@ -219,7 +219,7 @@ fun CustomerProfileScreen(
                             fontWeight = FontWeight.Bold
                         )
                     )
-                    if (!user?.mobileNumber.isNullOrBlank()) {
+                    if (!user?.mobileNumber.isNullOrBlank() && !user!!.mobileNumber.startsWith("G-")) {
                         Text(
                             text = "+91 ${user!!.mobileNumber}",
                             style = MaterialTheme.typography.bodySmall.copy(
@@ -810,6 +810,37 @@ fun CustomerTripsScreen(
                                 Text(trip.originCity, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                                 RouteConnectorLine(modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
                                 Text(trip.destCity, fontWeight = FontWeight.SemiBold)
+                            }
+                            val canCancel = (trip.loadType == "Part Load" && trip.status == "Confirmed") ||
+                                trip.status in setOf("Rate Pending", "Rate Shared", "Negotiation", "Quote Rejected")
+                            if (canCancel) {
+                                var confirmCancel by remember { mutableStateOf(false) }
+                                val cancelScope = rememberCoroutineScope()
+                                TextButton(onClick = { confirmCancel = true }) { Text("Cancel booking") }
+                                if (confirmCancel) {
+                                    AlertDialog(
+                                        onDismissRequest = { confirmCancel = false },
+                                        title = { Text("Cancel ${trip.bookingRef}?") },
+                                        text = { Text("This cannot be undone.") },
+                                        confirmButton = {
+                                            TextButton(onClick = {
+                                                confirmCancel = false
+                                                cancelScope.launch {
+                                                    viewModel.repository.cancelBooking(trip.userId, trip.bookingRef, "Cancelled by customer")
+                                                        .onSuccess {
+                                                            com.example.dispatch.DispatchRepository.get(context).cancelByRef(trip.bookingRef)
+                                                                .onSuccess { viewModel.showMessage("Booking cancelled.") }
+                                                                .onFailure { viewModel.showMessage("Cancelled on this phone. Check Live Trips: staff may not have been told.") }
+                                                        }
+                                                        .onFailure { viewModel.showMessage(it.message ?: "Could not cancel.") }
+                                                }
+                                            }) { Text("Cancel booking") }
+                                        },
+                                        dismissButton = {
+                                            TextButton(onClick = { confirmCancel = false }) { Text("Keep it") }
+                                        }
+                                    )
+                                }
                             }
                             val extraLoad = decodeStopList(trip.extraLoadingStops)
                             val extraUnload = decodeStopList(trip.extraUnloadingStops)

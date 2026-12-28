@@ -70,6 +70,67 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
         }
     }
 
+    /** A quote stays valid until the end of its validUntil date (local time). */
+    fun isQuoteExpired(validUntil: String?): Boolean =
+        validUntil.isNullOrBlank() || !isValidDateIso(validUntil)
+
+    private val preRateStatuses = setOf(
+        FtlLeadStatus.NEW_LEAD,
+        FtlLeadStatus.SELLER_ASSIGNED,
+        FtlLeadStatus.SELLER_ACCEPTED,
+        FtlLeadStatus.SELLER_REJECTED,
+        FtlLeadStatus.RATE_PENDING
+    )
+
+    private fun requireOpenForRates(lead: FtlLeadEntity) {
+        if (lead.leadStatus == FtlLeadStatus.CANCELLED || lead.leadStatus in FtlLeadStatus.CONFIRMED_AND_ACTIVE) {
+            throw IllegalStateException("This order is confirmed or cancelled, so its rate can no longer change.")
+        }
+    }
+
+    /** Cancellation by the owning customer or Owner/Admin, only before the order is confirmed. */
+    suspend fun cancelLead(
+        leadId: Long,
+        actorUserId: Long,
+        actorName: String,
+        actorRole: String,
+        reason: String
+    ): Result<Unit> = runCatching {
+        val lead = dao.getFtlLeadById(leadId) ?: throw IllegalStateException("FTL lead not found.")
+        if (lead.vendorUserId != actorUserId && !UserRole.isApprover(actorRole)) {
+            throw SecurityException("Only the booking customer or Owner/Admin can cancel this booking.")
+        }
+        requireOpenForRates(lead)
+        if (reason.trim().length < 3) throw IllegalArgumentException("Enter a short cancellation reason.")
+        val now = System.currentTimeMillis()
+        dao.updateFtlLead(lead.copy(leadStatus = FtlLeadStatus.CANCELLED, updatedAt = now))
+        dao.getTripByBookingRef(lead.bookingRef)?.let { dao.updateTrip(it.copy(status = "Cancelled")) }
+        dao.insertRateHistory(
+            FtlRateHistoryEntity(
+                leadId = leadId,
+                action = "BOOKING_CANCELLED",
+                revisionNumber = lead.activeRevisionNumber,
+                previousStatus = lead.leadStatus,
+                newStatus = FtlLeadStatus.CANCELLED,
+                amountSnapshot = null,
+                actorName = actorName,
+                actorRole = actorRole,
+                remarks = reason.trim(),
+                createdAt = now
+            )
+        )
+        dao.insertAuditLog(
+            AuditLogEntity(
+                actorName = actorName,
+                action = "BOOKING_CANCELLED",
+                entityType = "FTL_LEAD",
+                entityRef = lead.bookingRef,
+                details = reason.trim(),
+                createdAt = now
+            )
+        )
+    }
+
     private suspend fun getSettingsOrDefault(): FtlSettingsEntity =
         dao.getFtlSettings() ?: FtlSettingsEntity(id = 1, approvalRequired = true, negotiationEnabled = true)
 
@@ -378,7 +439,14 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
         }
         val now = System.currentTimeMillis()
         val newResp = if (accept) SellerResponseStatus.ACCEPTED else SellerResponseStatus.REJECTED
-        val newLeadStatus = if (accept) FtlLeadStatus.SELLER_ACCEPTED else FtlLeadStatus.SELLER_REJECTED
+        if (lead.leadStatus == FtlLeadStatus.CANCELLED || lead.leadStatus == FtlLeadStatus.ORDER_COMPLETED) {
+            throw IllegalStateException("This booking is closed.")
+        }
+        val newLeadStatus = when {
+            lead.leadStatus !in preRateStatuses -> lead.leadStatus
+            accept -> FtlLeadStatus.SELLER_ACCEPTED
+            else -> FtlLeadStatus.SELLER_REJECTED
+        }
         val eventType = if (accept) "SELLER_ACCEPTED" else "SELLER_REJECTED"
         val updated = lead.copy(
             sellerResponseStatus = newResp,
@@ -444,6 +512,7 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
         if (lead.assignedSellerUserId != sellerUserId) {
             throw SecurityException("Access denied. You can only coordinate leads assigned to you.")
         }
+        requireOpenForRates(lead)
         val now = System.currentTimeMillis()
         val updated = lead.copy(
             leadStatus = if (lead.rateStatus == RateStatus.RATE_PENDING) FtlLeadStatus.RATE_PENDING else lead.leadStatus,
@@ -511,8 +580,15 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
         if (progressNote.trim().length < 3) {
             throw IllegalArgumentException("Enter a brief progress note.")
         }
-        if (confirmBooking && lead.rateStatus != RateStatus.RATE_SHARED && lead.leadStatus !in FtlLeadStatus.CONFIRMED_AND_ACTIVE) {
-            throw IllegalStateException("A booking can only be confirmed after Supply Team shares the approved rate.")
+        if (confirmBooking) {
+            if (lead.rateStatus != RateStatus.RATE_SHARED || lead.leadStatus != FtlLeadStatus.RATE_SHARED ||
+                lead.vendorResponseStatus != VendorQuoteResponse.NONE
+            ) {
+                throw IllegalStateException("A booking can only be confirmed while a shared quotation is open (not rejected, negotiating or closed).")
+            }
+            if (isQuoteExpired(lead.sharedValidUntil)) {
+                throw IllegalStateException("This quotation has expired. Ask Supply Team for a new rate.")
+            }
         }
         val now = System.currentTimeMillis()
         val nextStatus = if (confirmBooking) FtlLeadStatus.ORDER_CONFIRMED else lead.leadStatus
@@ -639,6 +715,7 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
 
         val current = dao.getCurrentRateEntryForLead(leadId)
         val mustCreateRevision = forceNewRevision || current == null || current.rateStatus in setOf(
+            RateStatus.PENDING_APPROVAL,
             RateStatus.RATE_APPROVED,
             RateStatus.RATE_SHARED,
             RateStatus.RATE_REJECTED
@@ -751,6 +828,8 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
         val lead = dao.getFtlLeadById(leadId) ?: throw IllegalStateException("FTL lead not found.")
         val rate = dao.getRateEntryById(rateId) ?: throw IllegalStateException("Rate revision not found.")
         if (rate.leadId != leadId) throw SecurityException("Rate entry does not belong to this lead.")
+        requireOpenForRates(lead)
+        if (!rate.currentRevision) throw IllegalStateException("A newer rate revision exists.")
         if (rate.rateStatus !in setOf(RateStatus.RATE_ENTERED, RateStatus.RATE_REVISED)) {
             throw IllegalStateException("Only entered or revised rates can be submitted for approval.")
         }
@@ -809,6 +888,8 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
         val lead = dao.getFtlLeadById(leadId) ?: throw IllegalStateException("FTL lead not found.")
         val rate = dao.getRateEntryById(rateId) ?: throw IllegalStateException("Rate revision not found.")
         if (rate.leadId != leadId) throw SecurityException("Rate entry does not belong to this lead.")
+        requireOpenForRates(lead)
+        if (!rate.currentRevision) throw IllegalStateException("A newer rate revision exists.")
         if (approve && rate.rateStatus !in setOf(RateStatus.PENDING_APPROVAL, RateStatus.RATE_ENTERED, RateStatus.RATE_REVISED)) {
             throw IllegalStateException("Rate cannot be approved from status ${RateStatus.label(rate.rateStatus)}.")
         }
@@ -879,8 +960,13 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
         val lead = dao.getFtlLeadById(leadId) ?: throw IllegalStateException("FTL lead not found.")
         val rate = dao.getRateEntryById(rateId) ?: throw IllegalStateException("Rate revision not found.")
         if (rate.leadId != leadId) throw SecurityException("Rate entry does not belong to this lead.")
+        requireOpenForRates(lead)
+        if (!rate.currentRevision) throw IllegalStateException("A newer rate revision exists.")
         if (rate.rateStatus != RateStatus.RATE_APPROVED) {
             throw IllegalStateException("Only an approved rate can be shared with the vendor.")
+        }
+        if (isQuoteExpired(rate.validUntil)) {
+            throw IllegalStateException("The validity date has passed. Enter a new rate revision.")
         }
         val now = System.currentTimeMillis()
         dao.updateRateEntry(
@@ -968,6 +1054,9 @@ class FtlLocalRateEngine(private val dao: TimeboundDao) {
         }
         if (lead.rateStatus != RateStatus.RATE_SHARED || lead.leadStatus != FtlLeadStatus.RATE_SHARED) {
             throw IllegalStateException("This quotation is not currently open for vendor response.")
+        }
+        if (response == VendorQuoteResponse.ACCEPTED && isQuoteExpired(lead.sharedValidUntil)) {
+            throw IllegalStateException("This quotation has expired. Request a fresh rate.")
         }
         val settings = getSettingsOrDefault()
         val nextLeadStatus = when (response) {

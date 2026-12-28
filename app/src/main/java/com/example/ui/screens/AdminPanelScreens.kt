@@ -126,7 +126,7 @@ fun AdminPanelScreen(
     val allTrips by viewModel.allTrips.collectAsStateWithLifecycle()
     val ftlMetrics by viewModel.ftlDashboardMetrics.collectAsStateWithLifecycle()
 
-    val actorRole = user?.role ?: UserRole.SUPER_ADMIN
+    val actorRole = user?.role ?: UserRole.CUSTOMER // deny by default
     val isApprover = UserRole.isApprover(actorRole)
     val adminName = user?.fullName ?: "Operations Lead"
     val pendingKycCount = apps.count {
@@ -140,7 +140,7 @@ fun AdminPanelScreen(
     val ownerBadgeCount = ftlOwnerMetrics.unassignedLeads + ftlOwnerMetrics.rejectedBySellers
 
     val sections = remember(pendingKycCount, ftlBadgeCount, ownerBadgeCount, actorRole) {
-        if (actorRole == UserRole.SUPPLY_TEAM) {
+        if (!isApprover) {
             listOf(
                 AdminNavSection(0, "FTL Leads", Icons.Rounded.RequestQuote, ftlBadgeCount),
                 AdminNavSection(1, "Overview", Icons.Rounded.Dashboard),
@@ -164,7 +164,7 @@ fun AdminPanelScreen(
     }
 
     var selectedTab by remember(actorRole) {
-        mutableIntStateOf(if (actorRole == UserRole.SUPPLY_TEAM) 0 else 8)
+        mutableIntStateOf(if (!isApprover) 0 else 8)
     }
     var ownerDetailLeadId by remember { mutableStateOf<Long?>(null) }
     var reviewApp by remember { mutableStateOf<DriverApplicationSummary?>(null) }
@@ -247,7 +247,7 @@ fun AdminPanelScreen(
                     onQuickAddVehicle = openNewVehicle,
                     onQuickAddGoods = openNewGoods
                 )
-                2 -> if (actorRole == UserRole.SUPPLY_TEAM) {
+                2 -> if (!isApprover) {
                     AdminAuditLogsTab(logs = logs)
                 } else {
                     AdminDriversKycTab(

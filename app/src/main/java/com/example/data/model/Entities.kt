@@ -111,7 +111,7 @@ data class UserEntity(
     val officialEmail: String = "",
     val accountsEmail: String = "",
     val kycCompleted: Boolean = false,
-    val walletBalance: Double = 2450.0,
+    val walletBalance: Double = 0.0,
     val employeeId: String = "",
     val isActive: Boolean = true,
     val createdAt: Long = System.currentTimeMillis(),

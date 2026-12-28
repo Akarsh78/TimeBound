@@ -59,7 +59,11 @@ class DevelopmentOtpProvider(
             val remainingSec = ((lockedUntil - clockMs()) / 1000L).coerceAtLeast(1L)
             return Result.failure(IllegalStateException("Too many attempts. Try again in ${remainingSec}s."))
         }
-        attemptCounters[clean] = 0
+        if (lockedUntil > 0L) {
+            // The lockout has expired, so start a fresh window
+            attemptCounters.remove(clean)
+            lockoutUntil.remove(clean)
+        }
         return Result.success("Development OTP ready. Use 1234 (no SMS sent).")
     }
 
@@ -221,6 +225,9 @@ class TimeboundRepository(
     }
 
     suspend fun loginDemoRole(role: String): Result<UserEntity> {
+        if (!BuildConfig.DEBUG) {
+            return Result.failure(IllegalStateException("Please sign in to continue."))
+        }
         val mobile = when (role) {
             UserRole.CUSTOMER -> "9876543210"
             UserRole.DRIVER -> "9811223344"
@@ -232,6 +239,48 @@ class TimeboundRepository(
             ?: return Result.failure(IllegalStateException("Demo user unavailable."))
         sessionManager.saveSession(user.id, user.role)
         return Result.success(user)
+    }
+
+    /**
+     * Signs in the local record that belongs to a verified Google identity, creating it if needed.
+     * [cloudRole] comes from the Owner/Admin-controlled /roles/{uid} document.
+     */
+    suspend fun signInWithGoogleIdentity(
+        uid: String,
+        email: String,
+        displayName: String,
+        cloudRole: String
+    ): Result<UserEntity> = runCatching {
+        val cleanEmail = email.trim().lowercase()
+        require(uid.isNotBlank() && cleanEmail.isNotBlank()) { "Google account has no verified email." }
+        val salt = SecurityUtils.generateSalt()
+        val unusableHash = SecurityUtils.hashPassword(SecurityUtils.generateRandomSecret(), salt)
+        val existing = dao.getUserByEmail(cleanEmail)
+        val user = if (existing != null) {
+            // A password set before the email was verified must not keep access to this account
+            val updated = existing.copy(
+                role = cloudRole,
+                isEmailVerified = true,
+                passwordHash = if (existing.isEmailVerified) existing.passwordHash else unusableHash,
+                passwordSalt = if (existing.isEmailVerified) existing.passwordSalt else salt,
+                updatedAt = System.currentTimeMillis()
+            )
+            dao.updateUser(updated)
+            updated
+        } else {
+            val created = UserEntity(
+                fullName = displayName.ifBlank { "TIME BOUND User" },
+                mobileNumber = "G-$uid",
+                email = cleanEmail,
+                passwordHash = unusableHash,
+                passwordSalt = salt,
+                role = cloudRole,
+                isEmailVerified = true
+            )
+            created.copy(id = dao.insertUser(created))
+        }
+        sessionManager.saveSession(user.id, user.role)
+        user
     }
 
     suspend fun registerUser(
@@ -487,6 +536,7 @@ class TimeboundRepository(
     }
 
     suspend fun updateCustomerKyc(userId: Long, completed: Boolean) {
+        if (!BuildConfig.DEBUG) return // Self-verification is not allowed; KYC needs a reviewer
         val user = dao.getUserById(userId) ?: return
         dao.updateUser(user.copy(kycCompleted = completed, updatedAt = System.currentTimeMillis()))
     }
@@ -494,6 +544,9 @@ class TimeboundRepository(
     suspend fun rechargeWallet(userId: Long, amount: Double): Result<Double> {
         if (!amount.isFinite() || amount <= 0.0) {
             return Result.failure(IllegalArgumentException("Recharge amount must be greater than zero."))
+        }
+        if (!BuildConfig.DEBUG) {
+            return Result.failure(IllegalStateException("Online wallet recharge is not available yet."))
         }
         if (amount > 100_000.0) {
             return Result.failure(IllegalArgumentException("Maximum single wallet recharge is ₹1,00,000."))
@@ -561,6 +614,10 @@ class TimeboundRepository(
             if (existing.userId != userId) {
                 return Result.failure(SecurityException("You do not have permission to edit this application."))
             }
+            val sameNumber = dao.getVehicleByRegNumber(normalizedPlate)
+            if (sameNumber != null && sameNumber.id != existing.vehicleId) {
+                return Result.failure(IllegalStateException("Vehicle $normalizedPlate is already registered."))
+            }
             val user = dao.getUserById(userId)
             if (user != null) {
                 dao.updateUser(
@@ -568,6 +625,22 @@ class TimeboundRepository(
                         fullName = ownerFullName.trim(),
                         isMobileVerified = true,
                         updatedAt = now
+                    )
+                )
+            }
+            // Save corrected owner, vehicle and driver details, not only the documents
+            dao.getOwnerById(existing.ownerId)?.let {
+                dao.updateOwnerDetails(it.copy(fullName = ownerFullName.trim(), maskedAadhaar = maskedAadhaar, maskedPan = maskedPan))
+            }
+            dao.getVehicleById(existing.vehicleId)?.let {
+                dao.updateVehicle(it.copy(registrationNumber = normalizedPlate, cityId = cityId, vehicleTypeId = vehicleTypeId))
+            }
+            dao.getDriverById(existing.driverId)?.let {
+                dao.updateDriverDetails(
+                    it.copy(
+                        fullName = if (isSelfDriving) ownerFullName.trim() else driverFullName.trim(),
+                        mobileNumber = if (isSelfDriving) (user?.mobileNumber ?: driverMobile.trim()) else driverMobile.trim(),
+                        isSelfDriving = isSelfDriving
                     )
                 )
             }
@@ -777,6 +850,7 @@ class TimeboundRepository(
 
     suspend fun deleteApplication(applicationId: Long, adminName: String) {
         val app = dao.getApplicationById(applicationId) ?: return
+        dao.getDocumentsForApplication(applicationId).forEach { java.io.File(it.localFilePath).delete() }
         dao.deleteApplicationById(applicationId)
         dao.insertAuditLog(
             AuditLogEntity(
@@ -1054,6 +1128,34 @@ class TimeboundRepository(
             )
         )
         return Result.success(ref)
+    }
+
+    /** Cancels a booking owned by this user, only before it is confirmed (Part Load: before transit). */
+    suspend fun cancelBooking(userId: Long, bookingRef: String, reason: String): Result<Unit> {
+        val user = dao.getUserById(userId)
+            ?: return Result.failure(IllegalStateException("User not found."))
+        val lead = dao.getFtlLeadByBookingRef(bookingRef)
+        if (lead != null) {
+            if (lead.vendorUserId != userId) return Result.failure(SecurityException("This is not your booking."))
+            return ftlEngine.cancelLead(lead.id, userId, user.fullName, user.role, reason)
+        }
+        val trip = dao.getTripByBookingRef(bookingRef)
+            ?: return Result.failure(IllegalStateException("Booking not found."))
+        if (trip.userId != userId) return Result.failure(SecurityException("This is not your booking."))
+        if (trip.status != "Confirmed") {
+            return Result.failure(IllegalStateException("This booking can no longer be cancelled."))
+        }
+        dao.updateTrip(trip.copy(status = "Cancelled"))
+        dao.insertAuditLog(
+            AuditLogEntity(
+                actorName = user.fullName,
+                action = "BOOKING_CANCELLED",
+                entityType = "TRIP",
+                entityRef = bookingRef,
+                details = reason.trim()
+            )
+        )
+        return Result.success(Unit)
     }
 
     suspend fun addAddress(

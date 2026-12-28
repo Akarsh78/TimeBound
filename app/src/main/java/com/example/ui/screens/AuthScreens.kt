@@ -208,6 +208,10 @@ fun WelcomeRoleScreen(
                 tagPrefix = "customer",
                 onPrimaryClick = {
                     scope.launch {
+                        if (!com.example.BuildConfig.DEBUG) {
+                            onNavigateLogin(UserRole.CUSTOMER)
+                            return@launch
+                        }
                         loadingRole = UserRole.CUSTOMER
                         viewModel.repository.loginDemoRole(UserRole.CUSTOMER)
                             .onSuccess { onAuthenticated(UserRole.CUSTOMER) }
@@ -233,6 +237,10 @@ fun WelcomeRoleScreen(
                 onPrimaryClick = { onNavigateDriverOtp() },
                 onSecondaryClick = {
                     scope.launch {
+                        if (!com.example.BuildConfig.DEBUG) {
+                            onNavigateLogin(UserRole.DRIVER)
+                            return@launch
+                        }
                         loadingRole = UserRole.DRIVER
                         viewModel.repository.loginDemoRole(UserRole.DRIVER)
                             .onSuccess { onAuthenticated(UserRole.DRIVER) }
@@ -256,6 +264,10 @@ fun WelcomeRoleScreen(
                 tagPrefix = "admin",
                 onPrimaryClick = {
                     scope.launch {
+                        if (!com.example.BuildConfig.DEBUG) {
+                            onNavigateLogin(UserRole.SUPER_ADMIN)
+                            return@launch
+                        }
                         loadingRole = UserRole.SUPER_ADMIN
                         viewModel.repository.loginDemoRole(UserRole.SUPER_ADMIN)
                             .onSuccess { onAuthenticated(UserRole.SUPER_ADMIN) }
@@ -280,6 +292,10 @@ fun WelcomeRoleScreen(
                 tagPrefix = "supply",
                 onPrimaryClick = {
                     scope.launch {
+                        if (!com.example.BuildConfig.DEBUG) {
+                            onNavigateLogin(UserRole.SUPPLY_TEAM)
+                            return@launch
+                        }
                         loadingRole = UserRole.SUPPLY_TEAM
                         viewModel.repository.loginDemoRole(UserRole.SUPPLY_TEAM)
                             .onSuccess { onAuthenticated(UserRole.SUPPLY_TEAM) }
@@ -304,6 +320,10 @@ fun WelcomeRoleScreen(
                 tagPrefix = "seller",
                 onPrimaryClick = {
                     scope.launch {
+                        if (!com.example.BuildConfig.DEBUG) {
+                            onNavigateLogin(UserRole.SELLER)
+                            return@launch
+                        }
                         loadingRole = UserRole.SELLER
                         viewModel.repository.loginDemoRole(UserRole.SELLER)
                             .onSuccess { onAuthenticated(UserRole.SELLER) }

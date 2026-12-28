@@ -148,6 +148,15 @@ interface TimeboundDao {
     @Query("SELECT * FROM driver_details WHERE id = :id LIMIT 1")
     suspend fun getDriverById(id: Long): DriverDetailsEntity?
 
+    @Update
+    suspend fun updateOwnerDetails(owner: OwnerDetailsEntity)
+
+    @Update
+    suspend fun updateVehicle(vehicle: VehicleEntity)
+
+    @Update
+    suspend fun updateDriverDetails(driver: DriverDetailsEntity)
+
     // --- Driver Applications ---
     @Query("SELECT * FROM driver_applications ORDER BY updatedAt DESC")
     fun observeAllApplications(): Flow<List<DriverApplicationEntity>>

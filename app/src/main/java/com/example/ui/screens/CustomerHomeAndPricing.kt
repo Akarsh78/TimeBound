@@ -1402,7 +1402,7 @@ fun BookingConfirmSheet(
         mutableStateOf(
             FtlBookingFormState(
                 pickupContactName = user?.fullName.orEmpty(),
-                pickupContactMobile = user?.mobileNumber.orEmpty().filter { it.isDigit() }.take(10),
+                pickupContactMobile = user?.mobileNumber.orEmpty().takeUnless { it.startsWith("G-") }.orEmpty().filter { it.isDigit() }.take(10),
                 pickupFullAddress = originAddress,
                 deliveryFullAddress = destAddress,
                 vendorCompany = user?.companyName.orEmpty(),

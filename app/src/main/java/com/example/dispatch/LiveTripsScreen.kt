@@ -45,7 +45,11 @@ private val OPS = setOf(UserRole.OWNER, UserRole.SUPER_ADMIN, UserRole.ADMIN, Us
 private val APPROVERS = setOf(UserRole.OWNER, UserRole.SUPER_ADMIN, UserRole.ADMIN)
 
 @Composable
-fun LiveTripsScreen(resolveRole: suspend (String) -> String, onBack: () -> Unit) {
+fun LiveTripsScreen(
+    resolveRole: suspend (String) -> String,
+    onBack: () -> Unit,
+    quotes: @Composable () -> Unit = {}
+) {
     val context = LocalContext.current
     val repo = remember { DispatchRepository.get(context) }
     val scope = rememberCoroutineScope()
@@ -111,6 +115,8 @@ fun LiveTripsScreen(resolveRole: suspend (String) -> String, onBack: () -> Unit)
             if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error)
         }
 
+        item { quotes() }
+
         if (jobs.isNotEmpty()) {
             item { Text("My driver jobs", style = MaterialTheme.typography.titleMedium) }
             items(jobs, key = { "job_" + it.id }) { r ->
@@ -143,7 +149,7 @@ fun LiveTripsScreen(resolveRole: suspend (String) -> String, onBack: () -> Unit)
                     }
                 }
                 if (r.customerUid == me && r.status in DispatchStatus.CANCELLABLE) {
-                    TextButton(onClick = { act { repo.setStatus(r.id, DispatchStatus.CANCELLED) } }) { Text("Cancel request") }
+                    TextButton(onClick = { act { repo.cancelByRef(r.bookingRef).getOrThrow() } }) { Text("Cancel request") }
                 }
             }
         }

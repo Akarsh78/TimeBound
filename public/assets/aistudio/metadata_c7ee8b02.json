@@ -1,6 +1,0 @@
-{
-  "name": "TIME BOUND",
-  "description": "Commercial freight logistics app with Customer booking & route price explorer, Driver KYC registration & status workflow, and Admin master data console.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

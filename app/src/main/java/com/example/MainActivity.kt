@@ -335,8 +335,19 @@ private fun TimeboundRoot(
                         onGoogleSignedIn = {
                             onRefreshFirebaseUser()
                             scope.launch {
-                                viewModel.repository.loginDemoRole(UserRole.CUSTOMER)
-                                    .onSuccess { navigateByRole(UserRole.CUSTOMER) }
+                                val google = Firebase.auth.currentUser
+                                val result = if (google != null && google.isEmailVerified) {
+                                    viewModel.repository.signInWithGoogleIdentity(
+                                        uid = google.uid,
+                                        email = google.email.orEmpty(),
+                                        displayName = google.displayName.orEmpty(),
+                                        cloudRole = ftlRateRepository.resolveEffectiveRole(google.uid)
+                                    )
+                                } else {
+                                    Result.failure(IllegalStateException("Google sign-in did not complete."))
+                                }
+                                result
+                                    .onSuccess { navigateByRole(it.role) }
                                     .onFailure {
                                         navController.navigate(Routes.WELCOME) {
                                             popUpTo(Routes.FIRST_AUTH) { inclusive = true }
@@ -586,7 +597,8 @@ private fun TimeboundRoot(
                 composable(Routes.LIVE_TRIPS) {
                     LiveTripsScreen(
                         resolveRole = { uid -> ftlRateRepository.resolveEffectiveRole(uid) },
-                        onBack = { navController.popBackStack() }
+                        onBack = { navController.popBackStack() },
+                        quotes = { com.example.dispatch.CloudQuotes(ftlRateRepository) }
                     )
                 }
             }

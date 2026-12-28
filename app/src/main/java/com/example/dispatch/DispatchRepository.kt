@@ -99,7 +99,19 @@ class DispatchRepository private constructor(context: Context) {
     }
 
     suspend fun cancelByRef(bookingRef: String): Result<Unit> = runCatching {
-        setStatus("${requireUid()}_$bookingRef", DispatchStatus.CANCELLED)
+        val me = requireUid()
+        setStatus("${me}_$bookingRef", DispatchStatus.CANCELLED)
+        // Also close the matching Full Truck lead so Supply Team stops quoting it
+        db.collection("ftl_leads")
+            .whereEqualTo("vendorUserId", me)
+            .whereEqualTo("bookingRef", bookingRef)
+            .get().await()
+            .documents
+            .forEach {
+                it.reference.update(
+                    mapOf("leadStatus" to "CANCELLED", "updatedAt" to FieldValue.serverTimestamp())
+                ).await()
+            }
     }
 
     suspend fun setStatus(id: String, status: String) {

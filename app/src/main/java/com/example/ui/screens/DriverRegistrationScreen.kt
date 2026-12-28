@@ -153,6 +153,7 @@ fun DriverRegistrationWizardScreen(
                 }
                 .onFailure { errorMsg = it.message }
         }
+        file?.delete() // never leave the raw KYC photo in the cache
         pendingCameraFile = null
         pendingCameraUri = null
         pendingCameraDocType = null

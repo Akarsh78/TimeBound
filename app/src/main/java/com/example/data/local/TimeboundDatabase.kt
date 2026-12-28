@@ -474,231 +474,235 @@ abstract class TimeboundDatabase : RoomDatabase() {
                 )
             )
 
-            // Seed Demo Users (Customer, Driver, Admin)
-            val custSalt = SecurityUtils.generateSalt()
-            val customerId = dao.insertUser(
-                UserEntity(
-                    fullName = "Akarsh",
-                    mobileNumber = "9876543210",
-                    email = "akarsh@timebound.in",
-                    passwordHash = SecurityUtils.hashPassword("Timebound@123", custSalt),
-                    passwordSalt = custSalt,
-                    role = UserRole.CUSTOMER,
-                    isMobileVerified = true,
-                    isEmailVerified = true,
-                    companyName = "Adclan Media Service",
-                    kycCompleted = false,
-                    walletBalance = 4250.0
-                )
-            )
-
-            val drvSalt = SecurityUtils.generateSalt()
-            val driverUserId = dao.insertUser(
-                UserEntity(
-                    fullName = "Rajesh Kumar",
-                    mobileNumber = "9811223344",
-                    email = "rajesh.driver@timebound.in",
-                    passwordHash = SecurityUtils.hashPassword("Driver@123", drvSalt),
-                    passwordSalt = drvSalt,
-                    role = UserRole.DRIVER,
-                    isMobileVerified = true,
-                    isEmailVerified = false
-                )
-            )
-
-            val adminSalt = SecurityUtils.generateSalt()
-            dao.insertUser(
-                UserEntity(
-                    fullName = "Operations Lead",
-                    mobileNumber = "9999000011",
-                    email = "admin@timebound.in",
-                    passwordHash = SecurityUtils.hashPassword("Admin@123", adminSalt),
-                    passwordSalt = adminSalt,
-                    role = UserRole.SUPER_ADMIN,
-                    isMobileVerified = true,
-                    isEmailVerified = true,
-                    kycCompleted = true
-                )
-            )
-
-            val supplySalt = SecurityUtils.generateSalt()
-            dao.insertUser(
-                UserEntity(
-                    fullName = "Supply Team Desk",
-                    mobileNumber = "9999000022",
-                    email = "supply@timebound.in",
-                    passwordHash = SecurityUtils.hashPassword("Supply@123", supplySalt),
-                    passwordSalt = supplySalt,
-                    role = UserRole.SUPPLY_TEAM,
-                    employeeId = "EMP-SP-201",
-                    isActive = true,
-                    isMobileVerified = true,
-                    isEmailVerified = true,
-                    kycCompleted = true
-                )
-            )
-
-            val seller1Salt = SecurityUtils.generateSalt()
-            dao.insertUser(
-                UserEntity(
-                    fullName = "Rohit Sharma",
-                    mobileNumber = "9999000033",
-                    email = "seller1@timebound.in",
-                    passwordHash = SecurityUtils.hashPassword("Seller@123", seller1Salt),
-                    passwordSalt = seller1Salt,
-                    role = UserRole.SELLER,
-                    employeeId = "EMP-SL-101",
-                    isActive = true,
-                    isMobileVerified = true,
-                    isEmailVerified = true,
-                    kycCompleted = true
-                )
-            )
-
-            val seller2Salt = SecurityUtils.generateSalt()
-            dao.insertUser(
-                UserEntity(
-                    fullName = "Neha Verma",
-                    mobileNumber = "9999000044",
-                    email = "seller2@timebound.in",
-                    passwordHash = SecurityUtils.hashPassword("Seller@123", seller2Salt),
-                    passwordSalt = seller2Salt,
-                    role = UserRole.SELLER,
-                    employeeId = "EMP-SL-102",
-                    isActive = true,
-                    isMobileVerified = true,
-                    isEmailVerified = true,
-                    kycCompleted = true
-                )
-            )
-
-            // Seed customer addresses matching uploaded layout
-            dao.insertAddress(
-                AddressEntity(
-                    userId = customerId,
-                    label = "Adclan Media Service",
-                    fullAddress = "C-50, Noida Authority, C Block, Sector 6, Noida",
-                    cityName = "Gautam Buddha Nagar",
-                    stateName = "Uttar Pradesh",
-                    addressType = "Loading"
-                )
-            )
-            dao.insertAddress(
-                AddressEntity(
-                    userId = customerId,
-                    label = "Transport Nagar Hub",
-                    fullAddress = "Plot 18, Phase II, Transport Nagar, Lucknow",
-                    cityName = "Lucknow",
-                    stateName = "Uttar Pradesh",
-                    addressType = "Unloading"
-                )
-            )
-
-            // Seed one sample Part Load trip (zero dummy FTL leads or hardcoded FTL rates)
-            dao.insertTrip(
-                TripEntity(
-                    bookingRef = "TB-PTL-894210",
-                    userId = customerId,
-                    originCity = "Gautam Buddha Nagar",
-                    originAddress = "C-50, Sector 6, Noida",
-                    destCity = "Lucknow",
-                    destState = "Uttar Pradesh",
-                    vehicleTypeName = "Container • 32ft",
-                    truckImageKey = "container",
-                    goodsName = "Electronics & Appliances",
-                    loadType = "Part Load",
-                    distanceKm = 520,
-                    estimatedFare = 15800.0,
-                    estimatedFareMin = 15000.0,
-                    estimatedFareMax = 17700.0,
-                    status = "In Transit"
-                )
-            )
-
-            // Seed one Pending Driver Application so Admin Console shows a real reviewable record immediately
-            val ownerId = dao.insertOwnerDetails(
-                OwnerDetailsEntity(
-                    userId = driverUserId,
-                    fullName = "Rajesh Kumar",
-                    maskedAadhaar = "XXXX-XXXX-9012",
-                    maskedPan = "BKZPK****M"
-                )
-            )
-            val vehicleId = dao.insertVehicle(
-                VehicleEntity(
-                    ownerId = ownerId,
-                    registrationNumber = "UP16KT4821",
-                    cityId = noidaId,
-                    vehicleTypeId = containerId
-                )
-            )
-            val driverDetailId = dao.insertDriverDetails(
-                DriverDetailsEntity(
-                    ownerId = ownerId,
-                    fullName = "Rajesh Kumar",
-                    mobileNumber = "9811223344",
-                    isSelfDriving = true
-                )
-            )
-            val appId = dao.insertApplication(
-                DriverApplicationEntity(
-                    referenceId = "TB-DRV-401982",
-                    userId = driverUserId,
-                    ownerId = ownerId,
-                    vehicleId = vehicleId,
-                    driverId = driverDetailId,
-                    cityId = noidaId,
-                    vehicleTypeId = containerId,
-                    status = ApplicationStatus.UNDER_REVIEW,
-                    remarks = "Initial documents received; verifying RC and Driving Licence."
-                )
-            )
-            dao.insertDocuments(
-                listOf(
-                    DocumentType.AADHAAR_FRONT,
-                    DocumentType.AADHAAR_BACK,
-                    DocumentType.PAN_FRONT,
-                    DocumentType.PAN_BACK,
-                    DocumentType.OWNER_SELFIE,
-                    DocumentType.RC_FRONT,
-                    DocumentType.RC_BACK,
-                    DocumentType.DL_FRONT,
-                    DocumentType.DL_BACK
-                ).map { type ->
-                    IdentityDocumentEntity(
-                        applicationId = appId,
-                        docType = type,
-                        localFilePath = "sample://$type",
-                        fileName = "${type.lowercase()}_sample.jpg",
-                        fileSizeBytes = 248_000L
+            // Demo accounts and sample data exist in debug builds only
+            if (com.example.BuildConfig.DEBUG) {
+                // Seed Demo Users (Customer, Driver, Admin)
+                val custSalt = SecurityUtils.generateSalt()
+                val customerId = dao.insertUser(
+                    UserEntity(
+                        fullName = "Akarsh",
+                        mobileNumber = "9876543210",
+                        email = "akarsh@timebound.in",
+                        passwordHash = SecurityUtils.hashPassword("Timebound@123", custSalt),
+                        passwordSalt = custSalt,
+                        role = UserRole.CUSTOMER,
+                        isMobileVerified = true,
+                        isEmailVerified = true,
+                        companyName = "Adclan Media Service",
+                        kycCompleted = false,
+                        walletBalance = 4250.0
                     )
-                }
-            )
-            dao.insertStatusHistory(
-                ApplicationStatusHistoryEntity(
-                    applicationId = appId,
-                    previousStatus = "NEW",
-                    newStatus = ApplicationStatus.PENDING,
-                    adminName = "System",
-                    remarks = "Application submitted via mobile app."
                 )
-            )
-            dao.insertStatusHistory(
-                ApplicationStatusHistoryEntity(
-                    applicationId = appId,
-                    previousStatus = ApplicationStatus.PENDING,
-                    newStatus = ApplicationStatus.UNDER_REVIEW,
-                    adminName = "Operations Lead",
-                    remarks = "Assigned to verification desk."
+
+                val drvSalt = SecurityUtils.generateSalt()
+                val driverUserId = dao.insertUser(
+                    UserEntity(
+                        fullName = "Rajesh Kumar",
+                        mobileNumber = "9811223344",
+                        email = "rajesh.driver@timebound.in",
+                        passwordHash = SecurityUtils.hashPassword("Driver@123", drvSalt),
+                        passwordSalt = drvSalt,
+                        role = UserRole.DRIVER,
+                        isMobileVerified = true,
+                        isEmailVerified = false
+                    )
                 )
-            )
-            dao.insertNotification(
-                NotificationEntity(
-                    userId = driverUserId,
-                    title = "Application Under Review",
-                    message = "Our team is currently reviewing your documents for TB-DRV-401982."
+
+                val adminSalt = SecurityUtils.generateSalt()
+                dao.insertUser(
+                    UserEntity(
+                        fullName = "Operations Lead",
+                        mobileNumber = "9999000011",
+                        email = "admin@timebound.in",
+                        passwordHash = SecurityUtils.hashPassword("Admin@123", adminSalt),
+                        passwordSalt = adminSalt,
+                        role = UserRole.SUPER_ADMIN,
+                        isMobileVerified = true,
+                        isEmailVerified = true,
+                        kycCompleted = true
+                    )
                 )
-            )
+
+                val supplySalt = SecurityUtils.generateSalt()
+                dao.insertUser(
+                    UserEntity(
+                        fullName = "Supply Team Desk",
+                        mobileNumber = "9999000022",
+                        email = "supply@timebound.in",
+                        passwordHash = SecurityUtils.hashPassword("Supply@123", supplySalt),
+                        passwordSalt = supplySalt,
+                        role = UserRole.SUPPLY_TEAM,
+                        employeeId = "EMP-SP-201",
+                        isActive = true,
+                        isMobileVerified = true,
+                        isEmailVerified = true,
+                        kycCompleted = true
+                    )
+                )
+
+                val seller1Salt = SecurityUtils.generateSalt()
+                dao.insertUser(
+                    UserEntity(
+                        fullName = "Rohit Sharma",
+                        mobileNumber = "9999000033",
+                        email = "seller1@timebound.in",
+                        passwordHash = SecurityUtils.hashPassword("Seller@123", seller1Salt),
+                        passwordSalt = seller1Salt,
+                        role = UserRole.SELLER,
+                        employeeId = "EMP-SL-101",
+                        isActive = true,
+                        isMobileVerified = true,
+                        isEmailVerified = true,
+                        kycCompleted = true
+                    )
+                )
+
+                val seller2Salt = SecurityUtils.generateSalt()
+                dao.insertUser(
+                    UserEntity(
+                        fullName = "Neha Verma",
+                        mobileNumber = "9999000044",
+                        email = "seller2@timebound.in",
+                        passwordHash = SecurityUtils.hashPassword("Seller@123", seller2Salt),
+                        passwordSalt = seller2Salt,
+                        role = UserRole.SELLER,
+                        employeeId = "EMP-SL-102",
+                        isActive = true,
+                        isMobileVerified = true,
+                        isEmailVerified = true,
+                        kycCompleted = true
+                    )
+                )
+
+                // Seed customer addresses matching uploaded layout
+                dao.insertAddress(
+                    AddressEntity(
+                        userId = customerId,
+                        label = "Adclan Media Service",
+                        fullAddress = "C-50, Noida Authority, C Block, Sector 6, Noida",
+                        cityName = "Gautam Buddha Nagar",
+                        stateName = "Uttar Pradesh",
+                        addressType = "Loading"
+                    )
+                )
+                dao.insertAddress(
+                    AddressEntity(
+                        userId = customerId,
+                        label = "Transport Nagar Hub",
+                        fullAddress = "Plot 18, Phase II, Transport Nagar, Lucknow",
+                        cityName = "Lucknow",
+                        stateName = "Uttar Pradesh",
+                        addressType = "Unloading"
+                    )
+                )
+
+                // Seed one sample Part Load trip (zero dummy FTL leads or hardcoded FTL rates)
+                dao.insertTrip(
+                    TripEntity(
+                        bookingRef = "TB-PTL-894210",
+                        userId = customerId,
+                        originCity = "Gautam Buddha Nagar",
+                        originAddress = "C-50, Sector 6, Noida",
+                        destCity = "Lucknow",
+                        destState = "Uttar Pradesh",
+                        vehicleTypeName = "Container • 32ft",
+                        truckImageKey = "container",
+                        goodsName = "Electronics & Appliances",
+                        loadType = "Part Load",
+                        distanceKm = 520,
+                        estimatedFare = 15800.0,
+                        estimatedFareMin = 15000.0,
+                        estimatedFareMax = 17700.0,
+                        status = "In Transit"
+                    )
+                )
+
+                // Seed one Pending Driver Application so Admin Console shows a real reviewable record immediately
+                val ownerId = dao.insertOwnerDetails(
+                    OwnerDetailsEntity(
+                        userId = driverUserId,
+                        fullName = "Rajesh Kumar",
+                        maskedAadhaar = "XXXX-XXXX-9012",
+                        maskedPan = "BKZPK****M"
+                    )
+                )
+                val vehicleId = dao.insertVehicle(
+                    VehicleEntity(
+                        ownerId = ownerId,
+                        registrationNumber = "UP16KT4821",
+                        cityId = noidaId,
+                        vehicleTypeId = containerId
+                    )
+                )
+                val driverDetailId = dao.insertDriverDetails(
+                    DriverDetailsEntity(
+                        ownerId = ownerId,
+                        fullName = "Rajesh Kumar",
+                        mobileNumber = "9811223344",
+                        isSelfDriving = true
+                    )
+                )
+                val appId = dao.insertApplication(
+                    DriverApplicationEntity(
+                        referenceId = "TB-DRV-401982",
+                        userId = driverUserId,
+                        ownerId = ownerId,
+                        vehicleId = vehicleId,
+                        driverId = driverDetailId,
+                        cityId = noidaId,
+                        vehicleTypeId = containerId,
+                        status = ApplicationStatus.UNDER_REVIEW,
+                        remarks = "Initial documents received; verifying RC and Driving Licence."
+                    )
+                )
+                dao.insertDocuments(
+                    listOf(
+                        DocumentType.AADHAAR_FRONT,
+                        DocumentType.AADHAAR_BACK,
+                        DocumentType.PAN_FRONT,
+                        DocumentType.PAN_BACK,
+                        DocumentType.OWNER_SELFIE,
+                        DocumentType.RC_FRONT,
+                        DocumentType.RC_BACK,
+                        DocumentType.DL_FRONT,
+                        DocumentType.DL_BACK
+                    ).map { type ->
+                        IdentityDocumentEntity(
+                            applicationId = appId,
+                            docType = type,
+                            localFilePath = "sample://$type",
+                            fileName = "${type.lowercase()}_sample.jpg",
+                            fileSizeBytes = 248_000L
+                        )
+                    }
+                )
+                dao.insertStatusHistory(
+                    ApplicationStatusHistoryEntity(
+                        applicationId = appId,
+                        previousStatus = "NEW",
+                        newStatus = ApplicationStatus.PENDING,
+                        adminName = "System",
+                        remarks = "Application submitted via mobile app."
+                    )
+                )
+                dao.insertStatusHistory(
+                    ApplicationStatusHistoryEntity(
+                        applicationId = appId,
+                        previousStatus = ApplicationStatus.PENDING,
+                        newStatus = ApplicationStatus.UNDER_REVIEW,
+                        adminName = "Operations Lead",
+                        remarks = "Assigned to verification desk."
+                    )
+                )
+                dao.insertNotification(
+                    NotificationEntity(
+                        userId = driverUserId,
+                        title = "Application Under Review",
+                        message = "Our team is currently reviewing your documents for TB-DRV-401982."
+                    )
+                )
+            }
+
             dao.insertAuditLog(
                 AuditLogEntity(
                     actorName = "System",

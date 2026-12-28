@@ -309,10 +309,11 @@ class FtlRateRepository(private val db: FirebaseFirestore) {
         emitAll(
             db.collection("ftl_leads")
                 .whereEqualTo("vendorUserId", vendorUid)
-                .orderBy("createdAt", Query.Direction.DESCENDING)
                 .snapshots()
                 .map { snap ->
+                    // Sorted here so that no composite Firestore index is needed
                     snap.toObjects(CloudFtlLead::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt }
                 }
                 .catch { error ->
                     val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()

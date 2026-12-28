@@ -661,7 +661,8 @@ private fun SellerLeadCard(
                         Spacer(Modifier.width(4.dp))
                         Text("Progress")
                     }
-                    if (lead.rateStatus == RateStatus.RATE_SHARED && lead.leadStatus !in FtlLeadStatus.CONFIRMED_AND_ACTIVE) {
+                    if (lead.rateStatus == RateStatus.RATE_SHARED && lead.leadStatus == FtlLeadStatus.RATE_SHARED &&
+                        lead.vendorResponseStatus == com.example.data.model.VendorQuoteResponse.NONE) {
                         Button(
                             onClick = onConfirmBooking,
                             colors = ButtonDefaults.buttonColors(containerColor = TimeboundGreen),
