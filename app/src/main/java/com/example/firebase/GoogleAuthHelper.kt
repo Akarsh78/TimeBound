@@ -36,7 +36,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
+import com.example.BuildConfig
 import com.example.ui.theme.TimeboundBorder
 import com.example.ui.theme.TimeboundInk
 import com.example.ui.theme.TimeboundWhite
@@ -55,6 +55,16 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 private const val AUTH_TAG = "Auth"
+
+private val googleSignInClientId: String
+    get() {
+        val raw = runCatching { BuildConfig.GOOGLE_SIGN_IN_WEB_CLIENT_ID }.getOrDefault("").trim()
+        return if (
+            raw.isBlank() ||
+            raw == "MY_GOOGLE_SIGN_IN_WEB_CLIENT_ID" ||
+            raw.startsWith("YOUR_")
+        ) "" else raw
+    }
 
 private tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -77,9 +87,8 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = googleSignInClientId
+    if (clientId.isBlank()) {
         onUnauthenticated()
         return
     }
@@ -121,10 +130,9 @@ fun onGoogleSignInClicked(
         onAuthError("Unable to launch Google Sign-In without an Activity context")
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+    val clientId = googleSignInClientId
+    if (clientId.isBlank()) {
+        onAuthError("Google Sign-In configuration missing: GOOGLE_SIGN_IN_WEB_CLIENT_ID not found")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
